@@ -1,0 +1,71 @@
+<div id="fileManagerPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-button,emby-select" data-controller="__plugin/filemanagerjs">
+    <style>
+        #fileManagerPage [hidden] { display: none !important; }
+        #fileManagerPage .content-primary { max-width: 70em; }
+        #fileManagerPage .fmToolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5em 1em; }
+        #fileManagerPage .fmRootContainer { flex: 1 1 14em; max-width: 24em; margin: 0; }
+        #fileManagerPage .fmBreadcrumb { display: flex; flex-wrap: wrap; align-items: center; margin: 1em 0; }
+        #fileManagerPage .fmCrumbSeparator { opacity: 0.6; }
+        #fileManagerPage .fmPlainButton { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0.3em 0.4em; border-radius: 0.2em; text-align: left; }
+        #fileManagerPage .fmPlainButton:hover { background: rgba(128, 128, 128, 0.2); }
+        #fileManagerPage [aria-current] { font-weight: bold; }
+        #fileManagerPage button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+        #fileManagerPage .fmError { border: 1px solid rgba(220, 60, 60, 0.9); background: rgba(220, 60, 60, 0.15); border-radius: 0.3em; padding: 0.8em 1em; margin: 1em 0; }
+        #fileManagerPage .fmTable { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        #fileManagerPage .fmTable th,
+        #fileManagerPage .fmTable td { border-bottom: 1px solid rgba(128, 128, 128, 0.3); padding: 0.3em 0.5em; text-align: left; vertical-align: middle; }
+        #fileManagerPage .fmTable tbody tr:hover { background: rgba(128, 128, 128, 0.1); }
+        #fileManagerPage .fmColSize { width: 7em; }
+        #fileManagerPage .fmColModified { width: 13em; }
+        #fileManagerPage .fmColActions { width: 4em; }
+        #fileManagerPage th[aria-sort="ascending"] button::after { content: " \2191"; }
+        #fileManagerPage th[aria-sort="descending"] button::after { content: " \2193"; }
+        #fileManagerPage .fmNameCell { display: flex; align-items: center; gap: 0.4em; min-width: 0; }
+        #fileManagerPage .fmName { overflow-wrap: anywhere; min-width: 0; padding: 0.3em 0.4em; white-space: pre-wrap; }
+        #fileManagerPage .fmLinkIcon { font-size: 1.1em; opacity: 0.7; }
+        #fileManagerPage .fmHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        @media (max-width: 600px) {
+            #fileManagerPage .fmModified { display: none; }
+            #fileManagerPage .fmColSize { width: 6em; }
+            #fileManagerPage .fmColActions { width: 3.5em; }
+        }
+    </style>
+    <div data-role="content">
+        <div class="content-primary">
+            <h2 class="sectionTitle">File Manager</h2>
+            <div class="fmToolbar">
+                <div class="selectContainer fmRootContainer">
+                    <select is="emby-select" class="fmRootSelect" label="Folder" aria-label="Folder"></select>
+                </div>
+                <button is="emby-button" type="button" class="raised fmUp" disabled>
+                    <span class="material-icons arrow_upward" aria-hidden="true"></span>
+                    <span>Up</span>
+                </button>
+                <button is="emby-button" type="button" class="raised fmRefresh">
+                    <span class="material-icons refresh" aria-hidden="true"></span>
+                    <span>Refresh</span>
+                </button>
+            </div>
+            <nav class="fmBreadcrumb" aria-label="Breadcrumb"></nav>
+            <div class="fmError" role="alert" hidden></div>
+            <p class="fmStatus" role="status"></p>
+            <div class="fmNoRoots" hidden>
+                <p class="fmNoRootsMessage"></p>
+                <button is="emby-button" type="button" class="raised button-submit fmSettings">
+                    <span>Open settings</span>
+                </button>
+            </div>
+            <table class="fmTable" hidden>
+                <thead>
+                    <tr>
+                        <th scope="col" data-sort="name" aria-sort="ascending"><button type="button" class="fmPlainButton">Name</button></th>
+                        <th scope="col" data-sort="size" class="fmColSize"><button type="button" class="fmPlainButton">Size</button></th>
+                        <th scope="col" data-sort="modified" class="fmColModified fmModified"><button type="button" class="fmPlainButton">Modified</button></th>
+                        <th scope="col" class="fmColActions"><span class="fmHidden">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Changelog - Jellyfin File Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <p class="site-title"><a href="index.html">Jellyfin File Manager</a></p>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="installation.html">Installation</a></li>
+          <li><a href="usage.html">Usage</a></li>
+          <li><a href="configuration.html">Configuration</a></li>
+          <li><a href="api.html">API</a></li>
+          <li><a href="changelog.html" aria-current="page">Changelog</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Changelog</h1>
+
+    <p>All notable changes are listed here. The format follows <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>, and versions follow <a href="https://semver.org/spec/v2.0.0.html">Semantic Versioning</a>.</p>
+
+    <h2>Unreleased</h2>
+    <p>No unreleased changes.</p>
+
+    <h2>0.1.0 - 2027-01-01</h2>
+    <h3>Added</h3>
+    <ul>
+      <li>"File Manager" page in the administrator Dashboard side menu.</li>
+      <li>Configurable root folders, each with a name and an absolute server path, managed in the plugin settings.</li>
+      <li>Folder browsing with breadcrumbs, sorting by name, size or modification date, folders first, and hidden files shown.</li>
+      <li>File download through single-use tickets valid for two minutes, so the session token never appears in a URL.</li>
+      <li>Read-only HTTP API under <code>/FileManager</code> for roots, folder listings and download tickets.</li>
+      <li>Path guard: nothing outside the configured roots is reachable, and symbolic links are followed only when their target stays inside the same root.</li>
+      <li>Administrator-only access.</li>
+    </ul>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>Jellyfin File Manager 0.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>
