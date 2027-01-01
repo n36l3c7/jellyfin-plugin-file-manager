@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Configuration - Jellyfin File Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <p class="site-title"><a href="index.html">Jellyfin File Manager</a></p>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="installation.html">Installation</a></li>
+          <li><a href="usage.html">Usage</a></li>
+          <li><a href="configuration.html" aria-current="page">Configuration</a></li>
+          <li><a href="api.html">API</a></li>
+          <li><a href="changelog.html">Changelog</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Configuration</h1>
+
+    <h2>Root folders</h2>
+    <p>Roots are configured in <strong>Dashboard → Plugins → File Manager</strong>. Each root is a folder that the page can browse and download from. Nothing outside the configured roots is reachable.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Field</th>
+          <th scope="col">Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row"><code>Id</code></th>
+          <td>Stable identifier clients use to address the root. Created by the settings page.</td>
+        </tr>
+        <tr>
+          <th scope="row"><code>Name</code></th>
+          <td>Display name shown in the user interface.</td>
+        </tr>
+        <tr>
+          <th scope="row"><code>Path</code></th>
+          <td>Absolute path of the folder on the server. Under Docker, this is the path inside the container.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>Stored settings</h2>
+    <p>Settings are stored in:</p>
+    <pre><code>&lt;jellyfin config dir&gt;/plugins/configurations/Jellyfin.Plugin.FileManager.xml</code></pre>
+
+    <p>Example content:</p>
+    <pre><code>&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;PluginConfiguration xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"&gt;
+  &lt;Roots&gt;
+    &lt;RootFolder&gt;
+      &lt;Id&gt;3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f&lt;/Id&gt;
+      &lt;Name&gt;Media&lt;/Name&gt;
+      &lt;Path&gt;/media&lt;/Path&gt;
+    &lt;/RootFolder&gt;
+  &lt;/Roots&gt;
+&lt;/PluginConfiguration&gt;</code></pre>
+
+    <p>The <code>Id</code> value is an example; the settings page generates the real one.</p>
+
+    <h2>Path rules</h2>
+    <ul>
+      <li>Use an absolute path. The folder must exist and be readable by the Jellyfin server process.</li>
+      <li>Under Docker, mount the folder into the container and configure the path inside the container. Read-only mounts are sufficient for version 0.1.0.</li>
+      <li>Hard links and bind mounts inside a root cannot be told apart from ordinary files. A symbolic link that cannot be read is refused rather than followed.</li>
+    </ul>
+
+    <p class="note">Only administrators can change roots and use the File Manager page.</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>Jellyfin File Manager 0.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>

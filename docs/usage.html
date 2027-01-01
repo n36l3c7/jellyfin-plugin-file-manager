@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Usage - Jellyfin File Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <p class="site-title"><a href="index.html">Jellyfin File Manager</a></p>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="installation.html">Installation</a></li>
+          <li><a href="usage.html" aria-current="page">Usage</a></li>
+          <li><a href="configuration.html">Configuration</a></li>
+          <li><a href="api.html">API</a></li>
+          <li><a href="changelog.html">Changelog</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Usage</h1>
+
+    <p>The File Manager page is available to administrators only. Open <strong>Dashboard → File Manager</strong>.</p>
+
+    <h2>Choose a root</h2>
+    <p>The page starts at the list of configured roots. Each root is a folder that an administrator added in the plugin settings. Select a root to open it.</p>
+
+    <h2>Browse folders</h2>
+    <ul>
+      <li>Select a folder name to open it.</li>
+      <li>Use the breadcrumbs to move back up to a parent folder or to the root.</li>
+      <li>Sort the list by name, size or modification date. Folders are always listed first.</li>
+      <li>Hidden files are shown.</li>
+    </ul>
+
+    <p>Symbolic links are marked as links in the listing. A link is followed only when its real target is inside the same root.</p>
+
+    <h2>Download a file</h2>
+    <p>To download a file, the page first requests a single-file download ticket. The ticket is valid for two minutes, so your session token never appears in a URL. The download itself uses the ticket as its credential and supports HTTP byte ranges.</p>
+
+    <h2>What you cannot do yet</h2>
+    <p>Version 0.1.0 is read-only. Creating, renaming, moving, copying, uploading, deleting and editing files are planned for later versions. See the <a href="index.html">overview</a> for the roadmap.</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>Jellyfin File Manager 0.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>

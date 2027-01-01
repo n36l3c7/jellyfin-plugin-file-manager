@@ -1,0 +1,202 @@
+const PLUGIN_ID = 'a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5';
+const ABSOLUTE_PATH = /^(\/|[A-Za-z]:[\\/])/;
+
+// crypto.randomUUID only exists in secure contexts, and servers are often reached over plain HTTP.
+function createId() {
+    if (typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// Form used only to detect that two entries point to the same folder.
+function comparablePath(path) {
+    const isWindows = /^[A-Za-z]:/.test(path);
+    const unified = isWindows ? path.replace(/\\/g, '/').toLowerCase() : path;
+    return unified.replace(/(?!^)\/+$/, '');
+}
+
+async function errorMessage(error) {
+    if (error && typeof error.json === 'function') {
+        try {
+            const problem = await error.json();
+            if (problem.detail || problem.title) {
+                return problem.detail || problem.title;
+            }
+        } catch {
+            // The body is not problem JSON: fall back to the status code.
+        }
+
+        return `The server returned status ${error.status}.`;
+    }
+
+    return (error && error.message) || 'Unable to reach the server.';
+}
+
+function createTextField(label, value, className) {
+    const container = document.createElement('div');
+    container.className = `inputContainer ${className}`;
+    const input = document.createElement('input');
+    input.setAttribute('is', 'emby-input');
+    input.setAttribute('label', label);
+    input.setAttribute('aria-label', label);
+    input.type = 'text';
+    input.value = value;
+    container.append(input);
+    return { container, input };
+}
+
+function createRemoveButton() {
+    const button = document.createElement('button');
+    button.setAttribute('is', 'emby-button');
+    button.type = 'button';
+    button.className = 'raised fmRemove';
+    button.textContent = 'Remove';
+    return button;
+}
+
+export default function (view) {
+    const form = view.querySelector('.fmForm');
+    const list = view.querySelector('.fmRoots');
+    const noRoots = view.querySelector('.fmNoRoots');
+    const errorBox = view.querySelector('.fmError');
+    const addButton = view.querySelector('.fmAdd');
+    const saveButton = view.querySelector('.fmSave');
+    let config = null;
+    let rows = [];
+
+    function showError(message) {
+        errorBox.textContent = message;
+        errorBox.hidden = !message;
+        if (message) {
+            errorBox.scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    function updateEmptyState() {
+        noRoots.hidden = rows.length > 0;
+    }
+
+    function addRow(root) {
+        const element = document.createElement('div');
+        element.className = 'fmRoot';
+        const name = createTextField('Name', root.Name, 'fmRootName');
+        const path = createTextField('Server path', root.Path, 'fmRootPath');
+        const remove = createRemoveButton();
+        const row = { id: root.Id, element, name: name.input, path: path.input };
+
+        remove.addEventListener('click', () => {
+            element.remove();
+            rows = rows.filter((other) => other !== row);
+            updateEmptyState();
+            addButton.focus();
+        });
+
+        element.append(name.container, path.container, remove);
+        list.append(element);
+        rows.push(row);
+        updateEmptyState();
+        return row;
+    }
+
+    function render() {
+        rows = [];
+        list.replaceChildren();
+        (config.Roots || []).forEach(addRow);
+        updateEmptyState();
+    }
+
+    function validate() {
+        const errors = [];
+        const seenPaths = new Set();
+        rows.forEach((row, index) => {
+            const name = row.name.value.trim();
+            const path = row.path.value.trim();
+            const label = `Folder ${index + 1}`;
+            let pathError = '';
+
+            if (!path) {
+                pathError = `${label}: the path is required.`;
+            } else if (!ABSOLUTE_PATH.test(path)) {
+                pathError = `${label}: the path must be absolute.`;
+            } else if (seenPaths.has(comparablePath(path))) {
+                pathError = `${label}: this path is already listed.`;
+            }
+
+            seenPaths.add(comparablePath(path));
+            row.name.setAttribute('aria-invalid', String(!name));
+            row.path.setAttribute('aria-invalid', String(Boolean(pathError)));
+
+            if (!name) {
+                errors.push(`${label}: the name is required.`);
+            }
+
+            if (pathError) {
+                errors.push(pathError);
+            }
+        });
+        return errors;
+    }
+
+    async function load() {
+        config = null;
+        saveButton.disabled = true;
+        addButton.disabled = true;
+        showError('');
+        Dashboard.showLoadingMsg();
+        try {
+            config = await ApiClient.getPluginConfiguration(PLUGIN_ID);
+            render();
+            saveButton.disabled = false;
+            addButton.disabled = false;
+        } catch (error) {
+            showError(await errorMessage(error));
+        } finally {
+            Dashboard.hideLoadingMsg();
+        }
+    }
+
+    async function save() {
+        const errors = validate();
+        showError(errors.join('\n'));
+        if (errors.length > 0) {
+            return;
+        }
+
+        config.Roots = rows.map((row) => ({
+            Id: row.id,
+            Name: row.name.value.trim(),
+            Path: row.path.value.trim()
+        }));
+
+        saveButton.disabled = true;
+        Dashboard.showLoadingMsg();
+        try {
+            const result = await ApiClient.updatePluginConfiguration(PLUGIN_ID, config);
+            Dashboard.processPluginConfigurationUpdateResult(result);
+        } catch (error) {
+            Dashboard.hideLoadingMsg();
+            showError(await errorMessage(error));
+        } finally {
+            saveButton.disabled = false;
+        }
+    }
+
+    addButton.addEventListener('click', () => {
+        addRow({ Id: createId(), Name: '', Path: '' }).name.focus();
+    });
+
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (config) {
+            save();
+        }
+    });
+
+    view.addEventListener('viewshow', load);
+}

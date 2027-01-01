@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API - Jellyfin File Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <p class="site-title"><a href="index.html">Jellyfin File Manager</a></p>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="installation.html">Installation</a></li>
+          <li><a href="usage.html">Usage</a></li>
+          <li><a href="configuration.html">Configuration</a></li>
+          <li><a href="api.html" aria-current="page">API</a></li>
+          <li><a href="changelog.html">Changelog</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>API reference</h1>
+
+    <p>The plugin exposes a JSON API under the base path <code>/FileManager</code>. Property names use PascalCase. Unless stated otherwise, an administrator session is required.</p>
+
+    <h2>Endpoints</h2>
+
+    <h3><code>GET /FileManager/Roots</code></h3>
+    <p>Lists the configured roots.</p>
+    <p>Response: an array of objects with <code>Id</code>, <code>Name</code>, <code>Path</code> and <code>Available</code>.</p>
+    <pre><code>[
+  { "Id": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Name": "Media", "Path": "/media", "Available": true }
+]</code></pre>
+
+    <h3><code>GET /FileManager/Items?rootId=&amp;path=</code></h3>
+    <p>Lists the entries of a folder. <code>rootId</code> is the root <code>Id</code>. <code>path</code> is relative to the root, uses forward slashes, and may be empty for the root folder.</p>
+    <p>Response object:</p>
+    <ul>
+      <li><code>RootId</code>: the root identifier.</li>
+      <li><code>Path</code>: the folder path relative to the root.</li>
+      <li><code>Entries</code>: an array of objects with <code>Name</code>, <code>Path</code>, <code>IsDirectory</code>, <code>IsLink</code>, <code>Size</code> (bytes, or null for folders and unreadable entries) and <code>Modified</code> (UTC).</li>
+    </ul>
+    <pre><code>{
+  "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f",
+  "Path": "films",
+  "Entries": [
+    { "Name": "Example.mkv", "Path": "films/Example.mkv", "IsDirectory": false, "IsLink": false, "Size": 1048576, "Modified": "2027-01-01T10:00:00Z" }
+  ]
+}</code></pre>
+
+    <h3><code>POST /FileManager/DownloadTickets</code></h3>
+    <p>Creates a single-file download ticket. The request body names a file:</p>
+    <pre><code>{ "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Path": "films/Example.mkv" }</code></pre>
+    <p>Response: <code>Ticket</code> (random string) and <code>Expires</code> (UTC time, two minutes after creation).</p>
+
+    <h3><code>GET /FileManager/Downloads/{ticket}</code></h3>
+    <p>Returns the file bytes. No session is needed: the ticket is the credential. The ticket is valid for two minutes and for one file. The endpoint supports HTTP <code>Range</code> requests.</p>
+
+    <h2>Errors</h2>
+    <p>Errors are returned as RFC 7807 problem JSON. The <code>title</code> field holds the error code.</p>
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Error code</th>
+          <th scope="col">HTTP status</th>
+          <th scope="col">Meaning</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code>RootNotFound</code></td><td>404</td><td>The root is not configured.</td></tr>
+        <tr><td><code>NotFound</code></td><td>404</td><td>The file or folder does not exist.</td></tr>
+        <tr><td><code>TicketInvalid</code></td><td>404</td><td>The download ticket is unknown or expired.</td></tr>
+        <tr><td><code>OutsideRoot</code></td><td>403</td><td>The path resolves to a location outside its root.</td></tr>
+        <tr><td><code>AccessDenied</code></td><td>403</td><td>The server process is not allowed to access the path.</td></tr>
+        <tr><td><code>RootUnavailable</code></td><td>409</td><td>The root is configured but its folder is missing or not absolute.</td></tr>
+        <tr><td><code>InvalidPath</code></td><td>400</td><td>The relative path is malformed, for example it contains <code>.</code> or <code>..</code> segments.</td></tr>
+        <tr><td><code>NotADirectory</code></td><td>400</td><td>A folder was expected but the path is a file.</td></tr>
+        <tr><td><code>NotAFile</code></td><td>400</td><td>A file was expected but the path is a folder.</td></tr>
+      </tbody>
+    </table>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>Jellyfin File Manager 0.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>
