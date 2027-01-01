@@ -1,0 +1,48 @@
+# Build output
+bin/
+obj/
+publish/
+out/
+
+# Test output
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+coverage.cobertura.xml
+coverage.json
+lcov.info
+
+# NuGet
+*.nupkg
+*.snupkg
+project.lock.json
+.nuget/
+packages/
+
+# Visual Studio and IDE user files
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+.idea/
+*.swp
+*~
+
+# Rider
+.idea/
+*.sln.iml
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local configuration and secrets
+*.local.json
+appsettings.Development.json
+secrets.json
+*.pfx
+*.snk
