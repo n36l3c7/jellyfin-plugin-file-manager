@@ -22,6 +22,11 @@ public sealed class FileManagerExceptionFilterAttributeTests
     [InlineData(FileManagerError.NotAFile, 400)]
     [InlineData(FileManagerError.AccessDenied, 403)]
     [InlineData(FileManagerError.TicketInvalid, 404)]
+    [InlineData(FileManagerError.InvalidName, 400)]
+    [InlineData(FileManagerError.AlreadyExists, 409)]
+    [InlineData(FileManagerError.TooLarge, 413)]
+    [InlineData(FileManagerError.TrashUnavailable, 409)]
+    [InlineData(FileManagerError.IoError, 409)]
     public void OnException_FileManagerError_MapsToProblem(FileManagerError error, int status)
     {
         var context = CreateContext(new FileManagerException(error, "reason"));

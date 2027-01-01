@@ -39,18 +39,45 @@
       <li>Hidden files are shown.</li>
     </ul>
 
-    <p>Symbolic links are marked as links in the listing. A link is followed only when its real target is inside the same root.</p>
+    <p>Symbolic links are marked as links in the listing. A link is followed only when its real target is inside the same root. A link whose target is outside the root is listed as a plain entry without size.</p>
 
     <h2>Download a file</h2>
     <p>To download a file, the page first requests a single-file download ticket. The ticket is valid for two minutes, so your session token never appears in a URL. The download itself uses the ticket as its credential and supports HTTP byte ranges.</p>
 
+    <h2>Create, rename, move and copy</h2>
+    <ul>
+      <li><strong>New folder</strong> creates a folder in the current folder.</li>
+      <li>Open the actions menu of a row to <strong>rename</strong>, <strong>move</strong> or <strong>copy</strong> that item. Move and copy can target another root.</li>
+      <li>A name that already exists is never overwritten. The operation fails with a conflict. Choose <strong>Keep both</strong> to use a free name such as <code>name (1).ext</code>.</li>
+      <li>Names may not contain path separators or control characters, end with a dot or space, or use Windows device names such as <code>CON</code>.</li>
+    </ul>
+
+    <p>Rename, move and delete act on a symbolic link itself, never on its target. Copying a folder never follows links: links inside it are skipped and reported. A folder that contains symbolic links cannot be moved to another file system; copy it instead.</p>
+
+    <h2>Upload files</h2>
+    <p>Use the upload button or drag files onto the folder list. Each upload shows its progress and can be cancelled. If the administrator set a maximum upload size, larger files are refused. Uploads are written under a temporary name and renamed when complete.</p>
+
+    <h2>Delete and trash</h2>
+    <ul>
+      <li>Delete moves an item to the trash of its root. Deleting is instant.</li>
+      <li>Choose <strong>Delete permanently</strong> in the delete dialog to remove an item without the trash.</li>
+      <li>The trash view lists trashed items with their original location. You can <strong>restore</strong> an item, <strong>delete it permanently</strong>, or <strong>empty the trash</strong> of the root.</li>
+      <li>Restoring follows the same conflict rule: choose <strong>Keep both</strong> if the original location is taken.</li>
+      <li>Items are removed from the trash automatically after the retention period set in the configuration.</li>
+    </ul>
+
+    <p>An item on a different file system than its root, such as a mount point inside the root, cannot be moved to the trash. Delete it permanently instead.</p>
+
+    <h2>Long operations</h2>
+    <p>Large copies and moves across file systems can take a long time. Keep the page open until the operation finishes.</p>
+
     <h2>What you cannot do yet</h2>
-    <p>Version 0.1.0 is read-only. Creating, renaming, moving, copying, uploading, deleting and editing files are planned for later versions. See the <a href="index.html">overview</a> for the roadmap.</p>
+    <p>Media preview, the text editor, recursive search, zip and unzip are planned for later versions. See the <a href="index.html">overview</a> for the roadmap.</p>
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.2.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

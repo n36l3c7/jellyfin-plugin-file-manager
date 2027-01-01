@@ -13,13 +13,6 @@ namespace Jellyfin.Plugin.FileManager.Services;
 /// </summary>
 public sealed class FileBrowserService
 {
-    private static readonly EnumerationOptions ListingOptions = new()
-    {
-        AttributesToSkip = FileAttributes.None,
-        IgnoreInaccessible = false,
-        RecurseSubdirectories = false,
-    };
-
     private readonly IRootProvider _rootProvider;
 
     /// <summary>
@@ -52,19 +45,16 @@ public sealed class FileBrowserService
     /// <exception cref="FileManagerException">The folder cannot be listed.</exception>
     public DirectoryListing List(string rootId, string? relativePath)
     {
-        var resolved = Resolve(rootId, relativePath);
-        if (!Directory.Exists(resolved.FullPath))
-        {
-            throw File.Exists(resolved.FullPath)
-                ? new FileManagerException(FileManagerError.NotADirectory, "The path is not a folder.")
-                : new FileManagerException(FileManagerError.NotFound, "The folder does not exist.");
-        }
+        var root = _rootProvider.FindRoot(rootId);
+        var resolved = PathGuard.Resolve(root, relativePath);
+        EntryOperations.RequireDirectory(resolved);
 
         try
         {
             var entries = new DirectoryInfo(resolved.FullPath)
-                .EnumerateFileSystemInfos("*", ListingOptions)
-                .Select(info => ToEntry(resolved.RelativePath, info))
+                .EnumerateFileSystemInfos("*", EntryOperations.EnumerateEverything)
+                .Where(info => !PathGuard.IsInTrash(resolved.Child(info.Name)))
+                .Select(info => EntryFactory.Create(root, resolved.RelativePath, info))
                 .ToList();
             return new DirectoryListing(resolved.RootId, resolved.RelativePath, entries);
         }
@@ -88,7 +78,7 @@ public sealed class FileBrowserService
     /// <exception cref="FileManagerException">The path is not a readable file inside the root.</exception>
     public ResolvedPath ResolveFile(string rootId, string? relativePath)
     {
-        var resolved = Resolve(rootId, relativePath);
+        var resolved = PathGuard.Resolve(_rootProvider.FindRoot(rootId), relativePath);
         if (File.Exists(resolved.FullPath))
         {
             return resolved;
@@ -99,17 +89,17 @@ public sealed class FileBrowserService
             : new FileManagerException(FileManagerError.NotFound, "The file does not exist.");
     }
 
-    private ResolvedPath Resolve(string rootId, string? relativePath)
+    /// <summary>
+    /// Opens an existing file for reading.
+    /// </summary>
+    /// <param name="rootId">The root identifier.</param>
+    /// <param name="relativePath">The file path relative to the root.</param>
+    /// <returns>The validated path and the open file. The caller disposes the stream.</returns>
+    /// <exception cref="FileManagerException">The path is not a readable file inside the root.</exception>
+    public (ResolvedPath Path, FileStream Content) OpenFile(string rootId, string? relativePath)
     {
-        var root = _rootProvider.GetRoots()
-            .FirstOrDefault(candidate => !string.IsNullOrWhiteSpace(candidate.Id)
-                && string.Equals(candidate.Id, rootId, StringComparison.Ordinal));
-        if (root is null)
-        {
-            throw new FileManagerException(FileManagerError.RootNotFound, "The root is not configured.");
-        }
-
-        return PathGuard.Resolve(root, relativePath);
+        var resolved = ResolveFile(rootId, relativePath);
+        return (resolved, SafeFile.OpenRead(resolved));
     }
 
     private static bool IsAvailable(RootFolder root)
@@ -122,32 +112,6 @@ public sealed class FileBrowserService
         catch (FileManagerException)
         {
             return false;
-        }
-    }
-
-    private static FileEntry ToEntry(string parentPath, FileSystemInfo info)
-    {
-        var path = parentPath.Length == 0 ? info.Name : parentPath + "/" + info.Name;
-        var isDirectory = info is DirectoryInfo;
-        return new FileEntry(
-            info.Name,
-            path,
-            isDirectory,
-            info.LinkTarget is not null,
-            isDirectory ? null : ReadSize(info),
-            info.LastWriteTimeUtc);
-    }
-
-    private static long? ReadSize(FileSystemInfo info)
-    {
-        try
-        {
-            return ((FileInfo)info).Length;
-        }
-        catch (IOException)
-        {
-            // Dangling links and files removed mid-listing have no readable size.
-            return null;
         }
     }
 }

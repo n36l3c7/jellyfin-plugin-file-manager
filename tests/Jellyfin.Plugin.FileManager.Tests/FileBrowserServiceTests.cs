@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Jellyfin.Plugin.FileManager.Configuration;
 using Jellyfin.Plugin.FileManager.Security;
@@ -103,10 +103,58 @@ public sealed class FileBrowserServiceTests : IDisposable
         Assert.Equal(expected, exception.Error);
     }
 
-    private sealed class FakeRootProvider : IRootProvider
+    [Theory]
+    [InlineData(".trash")]
+    [InlineData(".Trash")]
+    public void List_HidesTheTrashOnlyAtRootLevel(string name)
     {
-        public List<RootFolder> Roots { get; } = [];
+        _temp.CreateDirectory(name);
+        _temp.CreateDirectory("dir", ".trash");
 
-        public IReadOnlyList<RootFolder> GetRoots() => Roots;
+        Assert.Equal("dir", Assert.Single(_service.List("media", null).Entries).Name);
+        Assert.Equal(".trash", Assert.Single(_service.List("media", "dir").Entries).Name);
+    }
+
+    [Fact]
+    public void List_LinksLeavingTheRoot_RevealNothingAboutTheTarget()
+    {
+        using var outside = new TempDirectory();
+        Links.Directory(_temp.Combine("folder"), outside.CreateDirectory("target"));
+        Links.File(_temp.Combine("file"), outside.CreateFile("secret", "12345"));
+
+        var entries = _service.List("media", null).Entries;
+
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, entry =>
+        {
+            Assert.True(entry.IsLink);
+            Assert.False(entry.IsDirectory);
+            Assert.Null(entry.Size);
+        });
+    }
+
+    [Fact]
+    public void List_LinksInsideTheRoot_DescribeTheTarget()
+    {
+        Links.Directory(_temp.Combine("folder-link"), _temp.CreateDirectory("folder"));
+        Links.File(_temp.Combine("file-link"), _temp.CreateFile("file", "12345"));
+
+        var entries = _service.List("media", null).Entries.ToDictionary(entry => entry.Name);
+
+        Assert.True(entries["folder-link"].IsDirectory);
+        Assert.False(entries["file-link"].IsDirectory);
+        Assert.Equal(5, entries["file-link"].Size);
+    }
+
+    [Fact]
+    public void OpenFile_ExistingFile_ReturnsContent()
+    {
+        _temp.CreateFile("dir/file.txt", "hello");
+
+        var (path, content) = _service.OpenFile("media", "dir/file.txt");
+        using var reader = new StreamReader(content);
+
+        Assert.Equal("dir/file.txt", path.RelativePath);
+        Assert.Equal("hello", reader.ReadToEnd());
     }
 }

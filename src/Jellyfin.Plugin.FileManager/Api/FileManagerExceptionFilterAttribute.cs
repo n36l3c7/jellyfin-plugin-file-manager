@@ -39,7 +39,11 @@ public sealed class FileManagerExceptionFilterAttribute : ExceptionFilterAttribu
     {
         FileManagerError.RootNotFound or FileManagerError.NotFound or FileManagerError.TicketInvalid => StatusCodes.Status404NotFound,
         FileManagerError.OutsideRoot or FileManagerError.AccessDenied => StatusCodes.Status403Forbidden,
-        FileManagerError.RootUnavailable => StatusCodes.Status409Conflict,
+        FileManagerError.RootUnavailable
+            or FileManagerError.AlreadyExists
+            or FileManagerError.TrashUnavailable
+            or FileManagerError.IoError => StatusCodes.Status409Conflict,
+        FileManagerError.TooLarge => StatusCodes.Status413PayloadTooLarge,
         _ => StatusCodes.Status400BadRequest,
     };
 }

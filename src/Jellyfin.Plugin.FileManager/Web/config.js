@@ -1,5 +1,7 @@
 const PLUGIN_ID = 'a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5';
 const ABSOLUTE_PATH = /^(\/|[A-Za-z]:[\\/])/;
+const DIGITS = /^\d+$/;
+const MAX_INTEGER = 2147483647;
 
 // crypto.randomUUID only exists in secure contexts, and servers are often reached over plain HTTP.
 function createId() {
@@ -67,6 +69,12 @@ export default function (view) {
     const errorBox = view.querySelector('.fmError');
     const addButton = view.querySelector('.fmAdd');
     const saveButton = view.querySelector('.fmSave');
+    const retention = view.querySelector('.fmRetention');
+    const maxUpload = view.querySelector('.fmMaxUpload');
+    const numberFields = [
+        { input: retention, label: 'Trash retention' },
+        { input: maxUpload, label: 'Maximum upload size' }
+    ];
     let config = null;
     let rows = [];
 
@@ -109,6 +117,8 @@ export default function (view) {
         list.replaceChildren();
         (config.Roots || []).forEach(addRow);
         updateEmptyState();
+        retention.value = String(config.TrashRetentionDays ?? 30);
+        maxUpload.value = String(config.MaxUploadSizeMiB ?? 0);
     }
 
     function validate() {
@@ -138,6 +148,14 @@ export default function (view) {
 
             if (pathError) {
                 errors.push(pathError);
+            }
+        });
+        numberFields.forEach(({ input, label }) => {
+            const value = input.value.trim();
+            const valid = DIGITS.test(value) && Number(value) <= MAX_INTEGER;
+            input.setAttribute('aria-invalid', String(!valid));
+            if (!valid) {
+                errors.push(`${label}: enter a whole number, 0 or greater.`);
             }
         });
         return errors;
@@ -173,6 +191,8 @@ export default function (view) {
             Name: row.name.value.trim(),
             Path: row.path.value.trim()
         }));
+        config.TrashRetentionDays = Number(retention.value);
+        config.MaxUploadSizeMiB = Number(maxUpload.value);
 
         saveButton.disabled = true;
         Dashboard.showLoadingMsg();

@@ -1,0 +1,281 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using Jellyfin.Plugin.FileManager.Security;
+
+namespace Jellyfin.Plugin.FileManager.Services;
+
+/// <summary>
+/// Building blocks shared by the services that change files. None of them follows
+/// a symbolic link, and each checks the containing folders again right before acting.
+/// </summary>
+internal static class EntryOperations
+{
+    /// <summary>
+    /// Enumeration that hides nothing and fails on unreadable folders.
+    /// </summary>
+    internal static readonly EnumerationOptions EnumerateEverything = new()
+    {
+        AttributesToSkip = FileAttributes.None,
+        IgnoreInaccessible = false,
+        RecurseSubdirectories = false,
+    };
+
+    /// <summary>
+    /// The number of nested folders a recursive operation goes through before giving up.
+    /// </summary>
+    internal const int MaxDepth = 256;
+
+    private const int MaxNameAttempts = 10000;
+
+    /// <summary>
+    /// Reads the attributes of an entry without following it.
+    /// </summary>
+    /// <param name="path">The absolute path.</param>
+    /// <returns>The attributes, or null if nothing exists at the path.</returns>
+    internal static FileAttributes? FindAttributes(string path)
+    {
+        try
+        {
+            return File.GetAttributes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Reads the attributes of an entry that must exist.
+    /// </summary>
+    /// <param name="entry">The entry.</param>
+    /// <returns>The attributes.</returns>
+    /// <exception cref="FileManagerException">Nothing exists at the path.</exception>
+    internal static FileAttributes RequireAttributes(ResolvedPath entry)
+    {
+        return FindAttributes(entry.FullPath)
+            ?? throw new FileManagerException(FileManagerError.NotFound, "The item does not exist.");
+    }
+
+    /// <summary>
+    /// Checks that a path is an existing folder.
+    /// </summary>
+    /// <param name="path">The path to check.</param>
+    /// <exception cref="FileManagerException">The path is missing or not a folder.</exception>
+    internal static void RequireDirectory(ResolvedPath path)
+    {
+        if (!Directory.Exists(path.FullPath))
+        {
+            throw File.Exists(path.FullPath)
+                ? new FileManagerException(FileManagerError.NotADirectory, "The path is not a folder.")
+                : new FileManagerException(FileManagerError.NotFound, "The folder does not exist.");
+        }
+    }
+
+    /// <summary>
+    /// Checks whether attributes describe a folder rather than a file or a link.
+    /// </summary>
+    /// <param name="attributes">The attributes.</param>
+    /// <returns><c>true</c> for a real folder.</returns>
+    internal static bool IsRealDirectory(FileAttributes attributes)
+    {
+        return attributes.HasFlag(FileAttributes.Directory) && !attributes.HasFlag(FileAttributes.ReparsePoint);
+    }
+
+    /// <summary>
+    /// Creates a folder whose parent exists.
+    /// </summary>
+    /// <param name="folder">The folder to create.</param>
+    internal static void CreateDirectory(ResolvedPath folder)
+    {
+        PathGuard.VerifyParentUnchanged(folder);
+        Directory.CreateDirectory(folder.FullPath);
+        PathGuard.VerifyUnchanged(folder);
+    }
+
+    /// <summary>
+    /// Creates a folder that, on Unix, only the server user can access.
+    /// </summary>
+    /// <param name="folder">The folder to create.</param>
+    /// <exception cref="FileManagerException">Something already exists at the path.</exception>
+    internal static void CreatePrivateDirectory(ResolvedPath folder)
+    {
+        PathGuard.VerifyParentUnchanged(folder);
+        RequireFree(folder, keepBoth: false);
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(folder.FullPath);
+        }
+        else
+        {
+            Directory.CreateDirectory(folder.FullPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        PathGuard.VerifyLastComponent(folder);
+    }
+
+    /// <summary>
+    /// Fails when a recursive operation reached a folder nested too deeply.
+    /// </summary>
+    /// <param name="depth">The number of folders above it in the tree.</param>
+    internal static void RequireDepth(int depth)
+    {
+        if (depth >= MaxDepth)
+        {
+            throw new FileManagerException(FileManagerError.InvalidPath, "The folder tree is too deep.");
+        }
+    }
+
+    /// <summary>
+    /// Renames an entry into a folder, never replacing anything.
+    /// </summary>
+    /// <param name="source">The entry to move.</param>
+    /// <param name="folder">The destination folder.</param>
+    /// <param name="name">The wanted name.</param>
+    /// <param name="isDirectory">Whether to number the name like a folder, ignoring extensions.</param>
+    /// <param name="keepBoth">Whether to pick a free name instead of failing on a conflict.</param>
+    /// <param name="move">The rename operation.</param>
+    /// <returns>The final name, or null if the folder is on another file system.</returns>
+    /// <exception cref="FileManagerException">The name is taken and <paramref name="keepBoth"/> is false.</exception>
+    internal static string? MoveInto(
+        ResolvedPath source,
+        ResolvedPath folder,
+        string name,
+        bool isDirectory,
+        bool keepBoth,
+        Func<string, string, MoveOutcome> move)
+    {
+        for (var attempt = 0; attempt < (keepBoth ? MaxNameAttempts : 1); attempt++)
+        {
+            var candidate = NumberedName(name, isDirectory, attempt);
+            var target = Path.Combine(folder.FullPath, candidate);
+            if (FindAttributes(target) is not null)
+            {
+                continue;
+            }
+
+            PathGuard.VerifyParentUnchanged(source);
+            PathGuard.VerifyUnchanged(folder);
+            switch (move(source.FullPath, target))
+            {
+                case MoveOutcome.Moved:
+                    return candidate;
+                case MoveOutcome.DifferentFileSystem:
+                    return null;
+            }
+        }
+
+        throw AlreadyExists();
+    }
+
+    /// <summary>
+    /// Fails early when a name is taken and no other may be picked.
+    /// </summary>
+    /// <param name="target">The wanted path.</param>
+    /// <param name="keepBoth">Whether another name may be picked.</param>
+    internal static void RequireFree(ResolvedPath target, bool keepBoth)
+    {
+        if (!keepBoth && FindAttributes(target.FullPath) is not null)
+        {
+            throw AlreadyExists();
+        }
+    }
+
+    /// <summary>
+    /// Permanently deletes an entry. Links are removed, never their targets.
+    /// Does nothing if the entry is already gone.
+    /// </summary>
+    /// <param name="entry">The entry to delete.</param>
+    internal static void DeleteTree(ResolvedPath entry)
+    {
+        PathGuard.VerifyParentUnchanged(entry);
+        DeleteTree(entry, 0);
+    }
+
+    /// <summary>
+    /// Permanently deletes a file, a link or an empty folder.
+    /// </summary>
+    /// <param name="entry">The entry to delete.</param>
+    /// <param name="attributes">The attributes of the entry.</param>
+    internal static void DeleteSingle(ResolvedPath entry, FileAttributes attributes)
+    {
+        PathGuard.VerifyParentUnchanged(entry);
+        DeleteInVerifiedFolder(entry, attributes);
+    }
+
+    /// <summary>
+    /// Permanently deletes a file, a link or an empty folder whose containing
+    /// folder the caller has just checked.
+    /// </summary>
+    /// <param name="entry">The entry to delete.</param>
+    /// <param name="attributes">The attributes of the entry.</param>
+    internal static void DeleteInVerifiedFolder(ResolvedPath entry, FileAttributes attributes)
+    {
+        // Windows removes links to folders like folders, Unix removes every link like a file.
+        if (IsRealDirectory(attributes) || (OperatingSystem.IsWindows() && attributes.HasFlag(FileAttributes.Directory)))
+        {
+            Directory.Delete(entry.FullPath, recursive: false);
+        }
+        else
+        {
+            File.Delete(entry.FullPath);
+        }
+    }
+
+    /// <summary>
+    /// Lists the names inside a folder, checking that it was not replaced by a link.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <returns>The entry names.</returns>
+    internal static string[] EnumerateNames(ResolvedPath folder)
+    {
+        PathGuard.VerifyUnchanged(folder);
+        return Directory.EnumerateFileSystemEntries(folder.FullPath, "*", EnumerateEverything)
+            .Select(path => Path.GetFileName(path))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Creates the error for a name that is already in use.
+    /// </summary>
+    /// <returns>The exception.</returns>
+    internal static FileManagerException AlreadyExists()
+    {
+        return new FileManagerException(FileManagerError.AlreadyExists, "An item with this name already exists.");
+    }
+
+    // The whole path is checked once per folder, when its entries are listed.
+    // Reading the attributes of each entry covers the last component.
+    private static void DeleteTree(ResolvedPath entry, int depth)
+    {
+        if (FindAttributes(entry.FullPath) is not { } attributes)
+        {
+            return;
+        }
+
+        if (IsRealDirectory(attributes))
+        {
+            RequireDepth(depth);
+            foreach (var name in EnumerateNames(entry))
+            {
+                DeleteTree(entry.Child(name), depth + 1);
+            }
+        }
+
+        DeleteInVerifiedFolder(entry, attributes);
+    }
+
+    private static string NumberedName(string name, bool isDirectory, int number)
+    {
+        if (number == 0)
+        {
+            return name;
+        }
+
+        // The leading dot of a hidden file does not start an extension.
+        var extensionStart = isDirectory ? -1 : name.LastIndexOf('.');
+        var split = extensionStart > 0 ? extensionStart : name.Length;
+        return string.Create(CultureInfo.InvariantCulture, $"{name[..split]} ({number}){name[split..]}");
+    }
+}

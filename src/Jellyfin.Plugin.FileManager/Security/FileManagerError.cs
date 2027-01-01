@@ -31,4 +31,19 @@ public enum FileManagerError
 
     /// <summary>The download ticket is unknown or expired.</summary>
     TicketInvalid,
+
+    /// <summary>The name of a new file or folder is not allowed.</summary>
+    InvalidName,
+
+    /// <summary>Something already exists at the destination.</summary>
+    AlreadyExists,
+
+    /// <summary>The upload exceeds the configured size limit.</summary>
+    TooLarge,
+
+    /// <summary>The item cannot be moved to the trash.</summary>
+    TrashUnavailable,
+
+    /// <summary>The file system reported an error, such as a full disk.</summary>
+    IoError,
 }
