@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 namespace Jellyfin.Plugin.FileManager.Security;
 
@@ -74,5 +75,23 @@ internal static class FileSystemErrors
             operation();
             return true;
         });
+    }
+
+    /// <summary>
+    /// Runs an asynchronous operation and translates the file system exceptions it throws.
+    /// </summary>
+    /// <typeparam name="T">The result type.</typeparam>
+    /// <param name="operation">The operation to run.</param>
+    /// <returns>The result of the operation.</returns>
+    internal static async Task<T> RunAsync<T>(Func<Task<T>> operation)
+    {
+        try
+        {
+            return await operation().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (Translate(ex) is { } translated)
+        {
+            throw translated;
+        }
     }
 }

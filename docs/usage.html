@@ -41,8 +41,31 @@
 
     <p>Symbolic links are marked as links in the listing. A link is followed only when its real target is inside the same root. A link whose target is outside the root is listed as a plain entry without size.</p>
 
+    <h2>Search</h2>
+    <p>Search finds items by name, without regard to case, in the current folder and in all folders below it. Each result shows the location of its item, and <strong>Open location</strong> opens the folder that contains it.</p>
+    <ul>
+      <li>At most 200 results are shown. When there are more, a notice asks you to refine the search.</li>
+      <li>A search stops after 15 seconds, and its results are then marked as incomplete.</li>
+      <li>Symbolic links are never followed by the search.</li>
+    </ul>
+
     <h2>Download a file</h2>
     <p>To download a file, the page first requests a single-file download ticket. The ticket is valid for two minutes, so your session token never appears in a URL. The download itself uses the ticket as its credential and supports HTTP byte ranges.</p>
+
+    <h2>Download a folder as zip</h2>
+    <p>Choose <strong>Download as zip</strong> in the row menu of a folder. The archive is built on the fly and streamed to your browser without using disk space or compression, because media files are already compressed. Symbolic links, special files and unreadable items are left out.</p>
+
+    <h2>Extract a zip file</h2>
+    <p>Choose <strong>Extract</strong> in the row menu of a <code>.zip</code> file. The content is extracted into a new folder named after the archive, in a destination you choose. Name conflicts follow the usual rule: choose <strong>Keep both</strong> to use a free name.</p>
+    <ul>
+      <li>Only <code>.zip</code> archives are supported. Encrypted archives are refused.</li>
+      <li>Keep the archive until you have checked the extracted files: after a server crash a freshly extracted folder can be incomplete.</li>
+      <li>Permissions stored in an archive are not applied.</li>
+      <li>The whole archive is refused if an entry has an unsafe path, such as parent segments, an absolute path, a drive letter or a reserved or invalid name, or if two entries have the same name.</li>
+      <li>Symbolic-link and special entries are skipped. Each entry is checked against its recorded size and checksum.</li>
+      <li>An archive may contain at most 100 000 entries, folders may be nested at most 256 levels deep, and the total extracted size is limited by the setting described in the configuration.</li>
+      <li>The new folder appears only when the extraction is complete.</li>
+    </ul>
 
     <h2>Preview media</h2>
     <p>Click the name of an image, video or audio file, or choose <strong>Preview</strong> in the row menu, to open it in a dialog.</p>
@@ -88,16 +111,17 @@
 
     <p>An item on a different file system than its root, such as a mount point inside the root, cannot be moved to the trash. Delete it permanently instead.</p>
 
-    <h2>Long operations</h2>
-    <p>Large copies and moves across file systems can take a long time. Keep the page open until the operation finishes.</p>
+    <h2>Scan libraries</h2>
+    <p>Choose <strong>Scan libraries</strong> to scan all libraries now. The plugin also scans all libraries automatically one minute after the last change made with the file manager. While changes keep arriving less than a minute apart, the automatic scan is postponed, for ten minutes at most. To scan only when you ask, turn off <strong>Scan libraries after changes</strong> in the configuration.</p>
 
-    <h2>What you cannot do yet</h2>
-    <p>Recursive search, zip and unzip are planned for later versions. See the <a href="index.html">overview</a> for the roadmap.</p>
+    <h2>Long operations</h2>
+    <p>Large copies and moves across file systems, zip downloads and archive extractions can take a long time. Keep the page open until the operation finishes.</p>
+
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.3.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.4.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

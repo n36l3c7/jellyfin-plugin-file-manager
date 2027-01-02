@@ -1,4 +1,4 @@
-<div id="fileManagerConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button" data-controller="__plugin/filemanagerconfigjs">
+<div id="fileManagerConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox" data-controller="__plugin/filemanagerconfigjs">
     <style>
         #fileManagerConfigPage [hidden] { display: none !important; }
         #fileManagerConfigPage .fmRoot { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1em; border-bottom: 1px solid rgba(128, 128, 128, 0.3); margin-bottom: 1em; }
@@ -34,6 +34,17 @@
                 <div class="inputContainer">
                     <input is="emby-input" type="number" class="fmMaxUpload" min="0" step="1" inputmode="numeric" label="Maximum upload size (MiB)" aria-label="Maximum upload size (MiB)" aria-describedby="fmMaxUploadHelp" />
                     <div class="fieldDescription" id="fmMaxUploadHelp">0 means no limit</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" class="fmMaxExtract" min="0" step="1" inputmode="numeric" label="Maximum extracted size (MiB)" aria-label="Maximum extracted size (MiB)" aria-describedby="fmMaxExtractHelp" />
+                    <div class="fieldDescription" id="fmMaxExtractHelp">0 means no limit</div>
+                </div>
+                <div>
+                    <label class="checkboxContainer">
+                        <input is="emby-checkbox" type="checkbox" class="fmScanAfterChanges" aria-describedby="fmScanHelp" />
+                        <span>Scan libraries after changes</span>
+                    </label>
+                    <div class="fieldDescription checkboxFieldDescription" id="fmScanHelp">Queues a library scan one minute after the last change made with the file manager.</div>
                 </div>
                 <div>
                     <button is="emby-button" type="submit" class="raised button-submit block fmSave" disabled>

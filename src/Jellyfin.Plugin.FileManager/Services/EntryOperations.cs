@@ -284,6 +284,22 @@ internal static class EntryOperations
     }
 
     /// <summary>
+    /// Runs a step whose failure does not matter as much as the contents do. Some
+    /// network file systems support neither permissions nor setting times.
+    /// </summary>
+    /// <param name="action">The step.</param>
+    internal static void BestEffort(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FileManagerException)
+        {
+        }
+    }
+
+    /// <summary>
     /// Creates the error for a name that is already in use.
     /// </summary>
     /// <returns>The exception.</returns>

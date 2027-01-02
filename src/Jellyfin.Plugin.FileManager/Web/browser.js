@@ -432,8 +432,15 @@ function confirmDelete(host, name) {
     });
 }
 
+// The folder as shown to the user, starting with the name of its root.
+function locationLabel(roots, rootId, path) {
+    const root = roots.find((candidate) => candidate.Id === rootId);
+    return [root ? root.Name : 'Folder', ...path.split('/').filter(Boolean)].join(' / ');
+}
+
 // Resolves to { rootId, path } or to null.
-function pickDestination(host, { roots, entry, rootId, move }) {
+function pickDestination(host, { roots, entry, rootId, action }) {
+    const move = action === 'Move';
     const sourcePath = parentPath(entry.Path);
     const label = createElement('label', 'fmField');
     const select = createElement('select');
@@ -467,8 +474,7 @@ function pickDestination(host, { roots, entry, rootId, move }) {
         confirmButton.disabled = true;
         up.disabled = !current.path;
         message.textContent = '';
-        const root = roots.find((candidate) => candidate.Id === current.rootId);
-        location.textContent = [root?.Name, ...current.path.split('/').filter(Boolean)].join(' / ');
+        location.textContent = locationLabel(roots, current.rootId, current.path);
         list.replaceChildren(createElement('li', 'fmPickerEmpty', 'Loading...'));
 
         try {
@@ -511,9 +517,9 @@ function pickDestination(host, { roots, entry, rootId, move }) {
     up.addEventListener('click', () => show({ rootId: current.rootId, path: parentPath(current.path) }));
 
     return openDialog(host, {
-        title: `${move ? 'Move' : 'Copy'} "${entry.Name}"`,
+        title: `${action} "${entry.Name}"`,
         content: [label, bar, list, message],
-        confirmLabel: move ? 'Move here' : 'Copy here',
+        confirmLabel: `${action} here`,
         submit: () => (loaded ? current : null),
         onOpen: ({ confirm }) => {
             confirmButton = confirm;
@@ -793,6 +799,15 @@ export default function (view) {
     const trashButton = view.querySelector('.fmTrashToggle');
     const emptyTrashButton = view.querySelector('.fmEmptyTrash');
     const breadcrumb = view.querySelector('.fmBreadcrumb');
+    const scanButton = view.querySelector('.fmScan');
+    const searchForm = view.querySelector('.fmSearch');
+    const searchInput = view.querySelector('.fmSearchInput');
+    const searchButton = view.querySelector('.fmSearchButton');
+    const searchHeader = view.querySelector('.fmSearchHeader');
+    const searchTitle = view.querySelector('.fmSearchTitle');
+    const searchNote = view.querySelector('.fmSearchNote');
+    const searchClear = view.querySelector('.fmSearchClear');
+    const locationHeader = view.querySelector('.fmLocationColumn');
     const errorBox = view.querySelector('.fmError');
     const notice = view.querySelector('.fmNotice');
     const uploadPanel = view.querySelector('.fmUploadPanel');
@@ -815,6 +830,9 @@ export default function (view) {
     let listing = null;
     // The folder last asked for; in the trash view only its root matters.
     let target = null;
+    // The search last asked for, and the results on the page; both belong to the listed folder.
+    let searchRequest = null;
+    let results = null;
     let trashMode = false;
     let trashItems = null;
     // Only the latest request may update the page.
@@ -837,6 +855,9 @@ export default function (view) {
         uploadButton.hidden = trashMode;
         breadcrumb.hidden = trashMode;
         emptyTrashButton.hidden = !trashMode;
+        searchForm.hidden = trashMode;
+        searchInput.disabled = !listing;
+        searchButton.disabled = !listing;
         upButton.disabled = !listing?.Path;
         newFolderButton.disabled = !listing;
         uploadButton.disabled = !listing || activeUpload !== null;
@@ -855,9 +876,15 @@ export default function (view) {
             status.textContent = 'Loading...';
         } else if (trashMode) {
             status.textContent = trashItems?.length === 0 ? 'The trash is empty' : '';
+        } else if (results) {
+            status.textContent = results.Entries.length === 0 ? 'No results' : '';
         } else {
             status.textContent = listing?.Entries.length === 0 ? 'This folder is empty' : '';
         }
+    }
+
+    function shownEntries() {
+        return (results ?? listing).Entries;
     }
 
     function beginRequest(keepMessages) {
@@ -878,7 +905,8 @@ export default function (view) {
 
         if (!trashMode) {
             target = listing ? { rootId: listing.RootId, path: listing.Path } : null;
-            table.hidden = !listing || listing.Entries.length === 0;
+            searchRequest = results && { rootId: results.RootId, path: results.Path, query: results.Query };
+            table.hidden = !listing || shownEntries().length === 0;
         }
 
         rootSelect.value = target ? target.rootId : '';
@@ -909,14 +937,15 @@ export default function (view) {
         }
     }
 
-    async function download(rootId, entry, button, report = showError) {
+    // Asks for a ticket and lets the browser fetch what it grants through a temporary link.
+    async function saveFile({ ticketRoute, fileRoute, rootId, path, name }, button, report) {
         report('');
         button.disabled = true;
         try {
-            const { Ticket } = await postJson('FileManager/DownloadTickets', { RootId: rootId, Path: entry.Path });
+            const { Ticket } = await postJson(ticketRoute, { RootId: rootId, Path: path });
             const link = document.createElement('a');
-            link.href = ApiClient.getUrl(`FileManager/Downloads/${encodeURIComponent(Ticket)}`);
-            link.download = entry.Name;
+            link.href = ApiClient.getUrl(`${fileRoute}/${encodeURIComponent(Ticket)}`);
+            link.download = name;
             view.append(link);
             link.click();
             link.remove();
@@ -924,27 +953,50 @@ export default function (view) {
             report(await errorMessage(error));
         } finally {
             button.disabled = false;
+            if (document.activeElement === document.body && button.isConnected) {
+                button.focus();
+            }
         }
     }
 
+    function download(rootId, entry, button, report = showError) {
+        return saveFile({
+            ticketRoute: 'FileManager/DownloadTickets',
+            fileRoute: 'FileManager/Downloads',
+            rootId,
+            path: entry.Path,
+            name: entry.Name
+        }, button, report);
+    }
+
+    function downloadZip(rootId, entry, button) {
+        return saveFile({
+            ticketRoute: 'FileManager/ArchiveTickets',
+            fileRoute: 'FileManager/Archives',
+            rootId,
+            path: entry.Path,
+            name: `${entry.Name}.zip`
+        }, button, showError);
+    }
+
     // Disabling or re-rendering the control that opened a dialog loses the focus.
-    function restoreRowFocus(name) {
+    function restoreRowFocus(path) {
         if (document.activeElement !== document.body) {
             return;
         }
 
-        const row = Array.from(body.children).find((candidate) => candidate.dataset.key === name);
+        const row = Array.from(body.children).find((candidate) => candidate.dataset.key === path);
         row?.querySelector('.fmRowFocus').focus();
     }
 
     async function openPreview(entry, rootId) {
         const isImage = fileKind(entry) === 'image';
         const items = isImage
-            ? sortEntries(listing.Entries, sort).filter((item) => fileKind(item) === 'image')
+            ? sortEntries(shownEntries(), sort).filter((item) => fileKind(item) === 'image')
             : [entry];
         const index = items.findIndex((item) => item.Path === entry.Path);
         await previewFiles(view, { rootId, items, index, download });
-        restoreRowFocus(entry.Name);
+        restoreRowFocus(entry.Path);
     }
 
     async function openEditor(entry, rootId, control) {
@@ -964,7 +1016,7 @@ export default function (view) {
         }
 
         await editText(view, { rootId, entry, file, onSaved: () => refresh() });
-        restoreRowFocus(entry.Name);
+        restoreRowFocus(entry.Path);
     }
 
     function openFile(entry, rootId, control) {
@@ -979,8 +1031,8 @@ export default function (view) {
         }
 
         await perform(newFolderButton, async () => {
-            await postJson('FileManager/Folders', { RootId, Path, Name: name });
-            return { focusKey: name };
+            const created = await postJson('FileManager/Folders', { RootId, Path, Name: name });
+            return { focusKey: created.Path };
         });
     }
 
@@ -997,13 +1049,13 @@ export default function (view) {
         }
 
         await perform(control, async () => {
-            await postJson('FileManager/Items/Rename', { RootId: rootId, Path: entry.Path, NewName: name });
-            return { focusKey: name };
+            const renamed = await postJson('FileManager/Items/Rename', { RootId: rootId, Path: entry.Path, NewName: name });
+            return { focusKey: renamed.Path };
         });
     }
 
     async function transferEntry(entry, rootId, control, move) {
-        const destination = await pickDestination(view, { roots, entry, rootId, move });
+        const destination = await pickDestination(view, { roots, entry, rootId, action: move ? 'Move' : 'Copy' });
         if (!destination) {
             return;
         }
@@ -1026,6 +1078,50 @@ export default function (view) {
             }
 
             return {};
+        });
+    }
+
+    async function extractEntry(entry, rootId, control) {
+        const destination = await pickDestination(view, { roots, entry, rootId, action: 'Extract' });
+        if (!destination) {
+            return;
+        }
+
+        await perform(control, async () => {
+            const folderName = entry.Name.slice(0, entry.Name.lastIndexOf('.'));
+            let result;
+            try {
+                result = await withKeepBoth(view, folderName, 'Cancel', (keepBoth) => {
+                    showNotice(`Extracting ${entry.Name}\u2026`);
+                    return postJson('FileManager/Archives/Extract', {
+                        RootId: rootId,
+                        Path: entry.Path,
+                        DestinationRootId: destination.rootId,
+                        DestinationPath: destination.path,
+                        KeepBoth: keepBoth
+                    });
+                });
+            } finally {
+                showNotice('');
+            }
+
+            if (!result) {
+                return null;
+            }
+
+            if (result.SkippedLinks > 0) {
+                showNotice(`${result.SkippedLinks} symbolic link(s) were skipped.`);
+            }
+
+            return {};
+        });
+    }
+
+    function scanLibraries() {
+        return perform(scanButton, async () => {
+            await ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('FileManager/LibraryScan') });
+            showNotice('Library scan queued.');
+            return null;
         });
     }
 
@@ -1189,11 +1285,23 @@ export default function (view) {
             const openAction = kind
                 ? [[kind === 'text' ? 'Edit' : 'Preview', () => openFile(entry, rootId, button)]]
                 : [];
+            const archiveActions = [];
+            if (entry.IsDirectory) {
+                archiveActions.push(['Download as zip', () => downloadZip(rootId, entry, button)]);
+            } else if (entry.Name.toLowerCase().endsWith('.zip')) {
+                archiveActions.push(['Extract', () => extractEntry(entry, rootId, button)]);
+            }
+
+            const locationAction = results
+                ? [['Open location', () => openFolder(rootId, parentPath(entry.Path), { focusKey: entry.Path })]]
+                : [];
             const items = [
                 ...openAction,
+                ...locationAction,
                 ['Rename', () => renameEntry(entry, rootId, button)],
                 ['Move', () => transferEntry(entry, rootId, button, true)],
                 ['Copy', () => transferEntry(entry, rootId, button, false)],
+                ...archiveActions,
                 ['Delete', () => deleteEntry(entry, rootId, button)]
             ].map(([text, action]) => {
                 const item = createPlainButton(text, () => {
@@ -1287,11 +1395,15 @@ export default function (view) {
 
     function createRow(entry) {
         const row = createElement('tr');
-        row.dataset.key = entry.Name;
+        row.dataset.key = entry.Path;
         const modified = new Date(entry.Modified).toLocaleString();
+        row.append(createCell(createNameContent(entry)));
+        if (results) {
+            row.append(createCell(parentPath(entry.Path) || '/', 'fmLocationCell'));
+        }
+
         row.append(
-            createCell(createNameContent(entry)),
-            createCell(entry.IsDirectory ? '' : formatSize(entry.Size)),
+            createCell(entry.IsDirectory ? '' : formatSize(entry.Size), 'fmSizeCell'),
             createCell(modified, 'fmModified'),
             createCell(createFileActions(entry, listing.RootId)));
         return row;
@@ -1325,8 +1437,10 @@ export default function (view) {
 
     function renderRows() {
         closeMenu?.();
-        body.replaceChildren(...sortEntries(listing.Entries, sort).map(createRow));
-        table.hidden = listing.Entries.length === 0;
+        table.classList.toggle('fmSearching', results !== null);
+        locationHeader.hidden = !results;
+        body.replaceChildren(...sortEntries(shownEntries(), sort).map(createRow));
+        table.hidden = shownEntries().length === 0;
     }
 
     function renderSortState() {
@@ -1385,13 +1499,20 @@ export default function (view) {
     }
 
     function showListing(result, focusKey) {
-        const samePlace = listing?.RootId === result.RootId && listing?.Path === result.Path;
+        const samePlace = focusKey !== undefined
+            || (listing?.RootId === result.RootId && listing?.Path === result.Path);
         renderKeepingFocus(body, () => {
             listing = result;
             target = { rootId: result.RootId, path: result.Path };
+            if (results) {
+                results = null;
+                searchInput.value = '';
+            }
+
             rootSelect.value = result.RootId;
             updateToolbar();
             renderBreadcrumb();
+            renderSearchState();
             renderRows();
             setLoading(false);
         }, { samePlace, focusKey });
@@ -1400,6 +1521,7 @@ export default function (view) {
 
     async function openFolder(rootId, path, { keepMessages = false, focusKey } = {}) {
         target = { rootId, path };
+        searchRequest = null;
         const id = beginRequest(keepMessages);
         try {
             const result = await fetchListing(rootId, path);
@@ -1409,6 +1531,60 @@ export default function (view) {
         } catch (error) {
             await fail(error, id);
         }
+    }
+
+    function renderSearchState() {
+        searchHeader.hidden = !results;
+        if (!results) {
+            return;
+        }
+
+        searchTitle.textContent = `Results for "${results.Query}" in ${locationLabel(roots, results.RootId, results.Path)}`;
+        searchNote.textContent = results.Truncated
+            ? `Only the first ${results.Entries.length} results are shown. Refine the search.`
+            : '';
+    }
+
+    async function runSearch(request, { keepMessages = false, focusKey } = {}) {
+        searchRequest = request;
+        const id = beginRequest(keepMessages);
+        try {
+            const result = await getJson('FileManager/Search', request);
+            if (id !== requestId) {
+                return;
+            }
+
+            renderKeepingFocus(body, () => {
+                results = result;
+                updateToolbar();
+                renderSearchState();
+                renderRows();
+                setLoading(false);
+            }, { focusKey });
+        } catch (error) {
+            await fail(error, id);
+        }
+    }
+
+    // Drops the results and puts the listed folder back on the page.
+    function leaveSearch() {
+        searchRequest = null;
+        searchInput.value = '';
+        if (!results) {
+            return;
+        }
+
+        results = null;
+        renderSearchState();
+        if (listing) {
+            renderRows();
+        }
+    }
+
+    function closeSearch() {
+        searchInput.value = '';
+        searchInput.focus();
+        openFolder(listing.RootId, listing.Path);
     }
 
     async function retentionNote() {
@@ -1456,8 +1632,12 @@ export default function (view) {
             return Promise.resolve();
         }
 
-        return trashMode
-            ? loadTrash({ keepMessages: true })
+        if (trashMode) {
+            return loadTrash({ keepMessages: true });
+        }
+
+        return searchRequest
+            ? runSearch(searchRequest, { keepMessages: true, focusKey })
             : openFolder(target.rootId, target.path, { keepMessages: true, focusKey });
     }
 
@@ -1472,6 +1652,7 @@ export default function (view) {
     function setTrashMode(enabled) {
         closeMenu?.();
         trashMode = enabled;
+        leaveSearch();
         table.hidden = true;
         clearTrash();
         updateToolbar();
@@ -1488,6 +1669,7 @@ export default function (view) {
 
     function clearListing() {
         listing = null;
+        leaveSearch();
         closeMenu?.();
         breadcrumb.replaceChildren();
         body.replaceChildren();
@@ -1525,6 +1707,7 @@ export default function (view) {
 
     // Reloads the roots and returns to the last visited folder, or to the open trash.
     async function reload() {
+        searchRequest = null;
         const id = beginRequest();
         noRoots.hidden = true;
         try {
@@ -1584,7 +1767,29 @@ export default function (view) {
         }
     });
     upButton.addEventListener('click', () => openFolder(listing.RootId, parentPath(listing.Path)));
-    refreshButton.addEventListener('click', reload);
+    refreshButton.addEventListener('click', () => {
+        if (searchRequest) {
+            runSearch(searchRequest);
+        } else {
+            reload();
+        }
+    });
+    scanButton.addEventListener('click', scanLibraries);
+    searchForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const query = searchInput.value.trim();
+        if (listing && query) {
+            runSearch({ rootId: listing.RootId, path: listing.Path, query });
+        }
+    });
+    searchInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && results) {
+            event.preventDefault();
+            event.stopPropagation();
+            closeSearch();
+        }
+    });
+    searchClear.addEventListener('click', closeSearch);
     newFolderButton.addEventListener('click', createFolder);
     uploadButton.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => {

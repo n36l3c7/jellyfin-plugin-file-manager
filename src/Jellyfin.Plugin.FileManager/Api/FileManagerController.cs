@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Net.Mime;
@@ -16,7 +17,7 @@ namespace Jellyfin.Plugin.FileManager.Api;
 
 /// <summary>
 /// File manager endpoints. Everything requires an administrator session except
-/// the ticket-based download, which is authorized by the ticket itself.
+/// the ticket-based downloads, which are authorized by the ticket itself.
 /// </summary>
 [ApiController]
 [Route("FileManager")]
@@ -36,6 +37,10 @@ public class FileManagerController : ControllerBase
     private readonly FileOperationsService _operations;
     private readonly TrashService _trash;
     private readonly TextFileService _text;
+    private readonly SearchService _search;
+    private readonly ArchiveDownloadService _archives;
+    private readonly ArchiveExtractionService _extraction;
+    private readonly ILibraryScanScheduler _scans;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FileManagerController"/> class.
@@ -45,18 +50,30 @@ public class FileManagerController : ControllerBase
     /// <param name="operations">The service that changes files.</param>
     /// <param name="trash">The trash.</param>
     /// <param name="text">The text file service.</param>
+    /// <param name="search">The search service.</param>
+    /// <param name="archives">The service that creates archives.</param>
+    /// <param name="extraction">The service that extracts archives.</param>
+    /// <param name="scans">The library scans.</param>
     public FileManagerController(
         FileBrowserService browser,
         DownloadTicketStore tickets,
         FileOperationsService operations,
         TrashService trash,
-        TextFileService text)
+        TextFileService text,
+        SearchService search,
+        ArchiveDownloadService archives,
+        ArchiveExtractionService extraction,
+        ILibraryScanScheduler scans)
     {
         _browser = browser;
         _tickets = tickets;
         _operations = operations;
         _trash = trash;
         _text = text;
+        _search = search;
+        _archives = archives;
+        _extraction = extraction;
+        _scans = scans;
     }
 
     /// <summary>
@@ -84,6 +101,30 @@ public class FileManagerController : ControllerBase
     public ActionResult<DirectoryListing> GetItems([FromQuery, Required] string rootId, [FromQuery] string? path)
     {
         return Ok(_browser.List(rootId, path));
+    }
+
+    /// <summary>
+    /// Searches a folder and everything below it for names containing a text. Symbolic links are not followed.
+    /// </summary>
+    /// <param name="rootId">The root identifier.</param>
+    /// <param name="path">The folder path relative to the root. Omit for the root itself.</param>
+    /// <param name="query">The text to look for, ignoring case.</param>
+    /// <param name="limit">The largest number of entries to return, at most 1000.</param>
+    /// <param name="cancellationToken">Signals that the client disconnected.</param>
+    /// <returns>The matching entries.</returns>
+    [HttpGet("Search")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<SearchResult> Search(
+        [FromQuery, Required] string rootId,
+        [FromQuery] string? path,
+        [FromQuery] string? query,
+        [FromQuery] int limit = SearchService.DefaultLimit,
+        CancellationToken cancellationToken = default)
+    {
+        return Ok(_search.Search(rootId, path, query, limit, cancellationToken));
     }
 
     /// <summary>
@@ -163,6 +204,112 @@ public class FileManagerController : ControllerBase
     }
 
     /// <summary>
+    /// Issues a short-lived ticket to download a file or folder as a zip archive with a plain link.
+    /// </summary>
+    /// <param name="request">The file or folder to download.</param>
+    /// <returns>The ticket.</returns>
+    [HttpPost("ArchiveTickets")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<DownloadTicket> CreateArchiveTicket([FromBody, Required] ArchiveRequest request)
+    {
+        var (source, _) = _archives.Resolve(request.RootId, request.Path);
+        return Ok(_tickets.IssueArchive(source.RootId, source.RelativePath));
+    }
+
+    /// <summary>
+    /// Downloads the file or folder a ticket was issued for as a zip archive, which
+    /// is created while it is sent.
+    /// </summary>
+    /// <param name="ticket">The ticket token.</param>
+    /// <returns>The archive.</returns>
+    [HttpGet("Archives/{ticket}")]
+    [AllowAnonymous]
+    [Produces(MediaTypeNames.Application.Zip)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult> DownloadArchive([FromRoute, Required] string ticket)
+    {
+        using var lease = _tickets.RedeemArchive(ticket);
+
+        // Resolved again, because the root or the folder may have changed since the ticket was issued.
+        var (source, name) = _archives.Resolve(lease.RootId, lease.RelativePath);
+
+        // The URL is a credential: no cache may keep the response past the ticket lifetime.
+        Response.Headers.CacheControl = "no-store, private";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        var disposition = new ContentDispositionHeaderValue("attachment");
+        disposition.SetHttpFileName(name + ".zip");
+        Response.Headers.ContentDisposition = disposition.ToString();
+        Response.ContentType = MediaTypeNames.Application.Zip;
+
+        try
+        {
+            await _archives.WriteAsync(source, name, Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            // The client is gone.
+        }
+        catch (FileManagerException) when (!Response.HasStarted)
+        {
+            // The error is sent instead, and it is not a file.
+            Response.Headers.ContentDisposition = default;
+            Response.ContentType = null;
+            throw;
+        }
+        catch (Exception) when (Response.HasStarted)
+        {
+            // Breaking the connection is the only way left to tell the client
+            // that the archive is incomplete.
+            HttpContext.Abort();
+        }
+
+        return new EmptyResult();
+    }
+
+    /// <summary>
+    /// Extracts a zip archive into a new folder named after it.
+    /// </summary>
+    /// <param name="request">The archive and the folder in which the new folder is created.</param>
+    /// <param name="cancellationToken">Signals that the client disconnected.</param>
+    /// <returns>The new folder.</returns>
+    [HttpPost("Archives/Extract")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType(StatusCodes.Status415UnsupportedMediaType)]
+    public async Task<ActionResult<TransferResult>> ExtractArchive(
+        [FromBody, Required] TransferRequest request,
+        CancellationToken cancellationToken)
+    {
+        return Changed(await _extraction.ExtractAsync(
+            request.RootId,
+            request.Path,
+            request.DestinationRootId,
+            request.DestinationPath,
+            request.KeepBoth,
+            cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// Queues a scan of the media library.
+    /// </summary>
+    /// <returns>No content.</returns>
+    [HttpPost("LibraryScan")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult ScanLibrary()
+    {
+        _scans.ScanNow();
+        return NoContent();
+    }
+
+    /// <summary>
     /// Creates a folder.
     /// </summary>
     /// <param name="request">The folder to create.</param>
@@ -175,7 +322,7 @@ public class FileManagerController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public ActionResult<FileEntry> CreateFolder([FromBody, Required] CreateFolderRequest request)
     {
-        return Ok(_operations.CreateFolder(request.RootId, request.Path, request.Name));
+        return Changed(_operations.CreateFolder(request.RootId, request.Path, request.Name));
     }
 
     /// <summary>
@@ -191,7 +338,7 @@ public class FileManagerController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public ActionResult<FileEntry> RenameItem([FromBody, Required] RenameRequest request)
     {
-        return Ok(_operations.Rename(request.RootId, request.Path, request.NewName));
+        return Changed(_operations.Rename(request.RootId, request.Path, request.NewName));
     }
 
     /// <summary>
@@ -210,7 +357,7 @@ public class FileManagerController : ControllerBase
         [FromBody, Required] TransferRequest request,
         CancellationToken cancellationToken)
     {
-        return Ok(await _operations.MoveAsync(
+        return Changed(await _operations.MoveAsync(
             request.RootId,
             request.Path,
             request.DestinationRootId,
@@ -235,7 +382,7 @@ public class FileManagerController : ControllerBase
         [FromBody, Required] TransferRequest request,
         CancellationToken cancellationToken)
     {
-        return Ok(await _operations.CopyAsync(
+        return Changed(await _operations.CopyAsync(
             request.RootId,
             request.Path,
             request.DestinationRootId,
@@ -263,6 +410,7 @@ public class FileManagerController : ControllerBase
         [FromQuery] bool permanent = false)
     {
         _operations.Delete(rootId, path, permanent);
+        _scans.NotifyChanged();
         return NoContent();
     }
 
@@ -289,7 +437,7 @@ public class FileManagerController : ControllerBase
         [FromQuery, Required] string name,
         [FromQuery] bool keepBoth = false)
     {
-        return Ok(await _operations.UploadAsync(
+        return Changed(await _operations.UploadAsync(
             rootId,
             path,
             name,
@@ -334,7 +482,7 @@ public class FileManagerController : ControllerBase
     public ActionResult<FileEntry> SaveText([FromBody, Required] SaveTextRequest request)
     {
         // Validation has already rejected requests without these values.
-        return Ok(_text.Save(request.RootId, request.Path, request.Content!, request.ExpectedModified!.Value));
+        return Changed(_text.Save(request.RootId, request.Path, request.Content!, request.ExpectedModified!.Value));
     }
 
     /// <summary>
@@ -370,7 +518,7 @@ public class FileManagerController : ControllerBase
         [FromQuery, Required] string rootId,
         [FromQuery] bool keepBoth = false)
     {
-        return Ok(_trash.Restore(rootId, id, keepBoth));
+        return Changed(_trash.Restore(rootId, id, keepBoth));
     }
 
     /// <summary>
@@ -406,6 +554,13 @@ public class FileManagerController : ControllerBase
     {
         _trash.Empty(rootId);
         return NoContent();
+    }
+
+    // Returns the result of a successful change, which the library does not know about yet.
+    private OkObjectResult Changed(object result)
+    {
+        _scans.NotifyChanged();
+        return Ok(result);
     }
 
     private static FileManagerException PreviewUnsupported()

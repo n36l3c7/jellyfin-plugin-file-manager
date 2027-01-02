@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-02
+
+### Added
+
+- Recursive search by name below the current folder (case-insensitive), with a results view that shows each item's location; "Open location" jumps to the containing folder. At most 200 results are shown; a notice asks to refine the search when there are more. Symbolic links are never followed by the search.
+- "Download as zip" for folders: the archive is built on the fly and streamed without using disk space or compression (media files are already compressed). Symbolic links, special files and unreadable items are left out.
+- "Extract" for `.zip` files: the content is extracted into a new folder named after the archive, in a destination of your choice. Name conflicts follow the usual rule (Keep both).
+- "Scan libraries" button, and an automatic library scan one minute after the last change made with the file manager.
+- Settings: "Scan libraries after changes" (`ScanLibraryAfterChanges`, default on) and "Maximum extracted size (MiB)" (`MaxExtractSizeMiB`, default 51200, 0 = no limit).
+- API (administrator-only unless noted): `GET /FileManager/Search?rootId=&path=&query=&limit=` returns `{RootId, Path, Query, Entries, Truncated}` (limit default 200, max 1000; stops after 15 seconds with `Truncated: true`).
+- API: `POST /FileManager/ArchiveTickets` with body `{RootId, Path}` returns `{Ticket, Expires}`. `GET /FileManager/Archives/{ticket}` is authorized by the ticket, like downloads, and returns the zip.
+- API: `POST /FileManager/Archives/Extract` with body `{RootId, Path, DestinationRootId, DestinationPath, KeepBoth}` returns `{Entry, SkippedLinks}`.
+- API: `POST /FileManager/LibraryScan` returns 204.
+
+### Security
+
+- Archive extraction refuses the whole archive if any entry has an unsafe path (parent segments, absolute paths, drive letters, reserved or invalid names) or a duplicate name; symbolic-link and special entries are skipped; entries are checked against their recorded size and checksum; limits apply to the number of entries (100 000), the folder depth (256) and the total extracted size (setting above). Extraction happens in a temporary folder that is renamed only when complete.
+
 ## [0.3.0] - 2027-01-02
 
 ### Added
@@ -60,7 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Path guard: nothing outside the configured roots is reachable, and symbolic links are followed only when their target stays inside the same root.
 - Administrator-only access.
 
-[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.4.0
 [0.3.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.3.0
 [0.2.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.2.0
 [0.1.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.1.0

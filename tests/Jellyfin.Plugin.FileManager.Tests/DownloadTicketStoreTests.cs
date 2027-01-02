@@ -41,6 +41,48 @@ public sealed class DownloadTicketStoreTests
     }
 
     [Fact]
+    public void RedeemArchive_OnlyAcceptsArchiveTicketsUntilTheyExpire()
+    {
+        var archive = _store.IssueArchive("media", "dir").Ticket;
+        var file = _store.Issue("media", "dir").Ticket;
+        var inline = _store.Issue("media", "dir", inline: true).Ticket;
+
+        using (var lease = _store.RedeemArchive(archive))
+        {
+            Assert.Equal(("media", "dir"), (lease.RootId, lease.RelativePath));
+        }
+
+        AssertInvalid(archive);
+        Assert.Equal(FileManagerError.TicketInvalid, Assert.Throws<FileManagerException>(() => _store.RedeemArchive(file)).Error);
+        Assert.Equal(FileManagerError.TicketInvalid, Assert.Throws<FileManagerException>(() => _store.RedeemArchive(inline)).Error);
+
+        _clock.Now += DownloadTicketStore.Lifetime;
+        Assert.Equal(FileManagerError.TicketInvalid, Assert.Throws<FileManagerException>(() => _store.RedeemArchive(archive)).Error);
+    }
+
+    [Fact]
+    public void RedeemArchive_AllowsOneDownloadAtATime()
+    {
+        var ticket = _store.IssueArchive("media", "dir").Ticket;
+        var other = _store.IssueArchive("media", "dir").Ticket;
+
+        var first = _store.RedeemArchive(ticket);
+        AssertInUse();
+        _store.RedeemArchive(other).Dispose();
+
+        first.Dispose();
+        using var second = _store.RedeemArchive(ticket);
+        first.Dispose();
+        AssertInUse();
+
+        void AssertInUse()
+        {
+            var exception = Assert.Throws<FileManagerException>(() => _store.RedeemArchive(ticket));
+            Assert.Equal(FileManagerError.TicketInvalid, exception.Error);
+        }
+    }
+
+    [Fact]
     public void Redeem_UnknownToken_Throws()
     {
         AssertInvalid(new string('0', 64));

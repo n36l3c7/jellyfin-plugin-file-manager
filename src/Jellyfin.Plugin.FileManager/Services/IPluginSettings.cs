@@ -14,4 +14,14 @@ public interface IPluginSettings
     /// Gets the largest accepted upload in bytes. Zero means no limit.
     /// </summary>
     long MaxUploadSizeBytes { get; }
+
+    /// <summary>
+    /// Gets the largest total size of the files extracted from one archive in bytes. Zero means no limit.
+    /// </summary>
+    long MaxExtractSizeBytes { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether changes made through the plugin lead to a library scan.
+    /// </summary>
+    bool ScanLibraryAfterChanges { get; }
 }
