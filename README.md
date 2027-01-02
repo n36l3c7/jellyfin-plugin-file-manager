@@ -3,7 +3,7 @@
 A Jellyfin plugin that adds a file browser for administrators to the Dashboard.
 
 [![CI](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml)
-![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-blue)
+![Version 0.6.0](https://img.shields.io/badge/version-0.6.0-blue)
 ![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 Documentation site: <https://n36l3c7.github.io/jellyfin-plugin-file-manager/>
@@ -15,6 +15,8 @@ File Manager adds a **File Manager** page to the administrator Dashboard side me
 - browse those folders with breadcrumbs,
 - sort entries by name, size or modification date (folders always come first),
 - see hidden files,
+- switch between a list and a grid view, with thumbnails for images, and for videos when an image such as `<name>-thumb.jpg`, `<name>-poster.jpg` or `poster.jpg` is in the same folder (the original image files are loaded, without resizing on the server),
+- open the actions of a file or folder with a right-click or long-press,
 - download files,
 - preview images, videos and audio in a dialog,
 - edit small UTF-8 text files and save them with Ctrl/Cmd+S,
@@ -56,13 +58,13 @@ Versions before 0.5.0 are not in the repository and can only be built from sourc
 
 Use this method if you do not want to use the plugin repository. Download `file-manager_<version>.zip` from the [GitHub releases page](https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases), then:
 
-1. Extract `Jellyfin.Plugin.FileManager.dll` from the zip and copy it into the plugin folder of your Jellyfin configuration directory. For version 0.5.0 the folder is:
+1. Extract `Jellyfin.Plugin.FileManager.dll` from the zip and copy it into the plugin folder of your Jellyfin configuration directory. For version 0.6.0 the folder is:
 
    ```text
-   <jellyfin config dir>/plugins/FileManager_0.5.0.0/
+   <jellyfin config dir>/plugins/FileManager_0.6.0.0/
    ```
 
-   With Docker, the plugin folder is `/config/plugins/FileManager_0.5.0.0/` inside the container.
+   With Docker, the plugin folder is `/config/plugins/FileManager_0.6.0.0/` inside the container.
 
 2. Restart Jellyfin.
 3. Open **Dashboard → Plugins → File Manager** and add one or more root folders.
@@ -72,7 +74,7 @@ Building from source is described in the [Development](#development) section.
 
 ### Upgrading
 
-Plugin repository installations are updated from the catalog, as described above. For a manual installation from version 0.4.0 or earlier, copy the 0.5.0 DLL into `plugins/FileManager_0.5.0.0/` and restart Jellyfin. Root folders are kept in the plugin configuration file. The new settings take their default values.
+Plugin repository installations are updated from the catalog, as described above. For a manual installation from version 0.5.0 or earlier, copy the 0.6.0 DLL into `plugins/FileManager_0.6.0.0/` and restart Jellyfin. Root folders are kept in the plugin configuration file. The new settings take their default values.
 
 ## Quickstart
 
@@ -82,8 +84,8 @@ The commands below build the plugin and install it into a Jellyfin instance runn
 git clone https://github.com/n36l3c7/jellyfin-plugin-file-manager.git
 cd jellyfin-plugin-file-manager
 dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish
-docker exec jellyfin mkdir -p /config/plugins/FileManager_0.5.0.0
-docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.5.0.0/
+docker exec jellyfin mkdir -p /config/plugins/FileManager_0.6.0.0
+docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.6.0.0/
 docker restart jellyfin
 ```
 

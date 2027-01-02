@@ -37,6 +37,8 @@
       <li>Use the breadcrumbs to move back up to a parent folder or to the root.</li>
       <li>Sort the list by name, size or modification date. Folders are always listed first.</li>
       <li>Hidden files are shown.</li>
+      <li>Use <strong>Grid view</strong> and <strong>List view</strong> in the toolbar to switch between tiles and a table. The browser remembers the choice. The grid keeps the order last chosen in the table, by name at first. Selecting a tile opens a folder, previews or edits a supported file, and downloads any other file.</li>
+      <li>The grid shows thumbnails for images, and for videos when an image such as <code>&lt;name&gt;-thumb.jpg</code>, <code>&lt;name&gt;-poster.jpg</code> or <code>poster.jpg</code> is in the same folder. Thumbnails load the original image files: the server does not resize them. Search results show thumbnails for images only.</li>
     </ul>
 
     <p>Symbolic links are marked as links in the listing. A link is followed only when its real target is inside the same root. A link whose target is outside the root is listed as a plain entry without size.</p>
@@ -91,6 +93,7 @@
     <ul>
       <li><strong>New folder</strong> creates a folder in the current folder.</li>
       <li>Open the actions menu of a row to <strong>rename</strong>, <strong>move</strong> or <strong>copy</strong> that item. Move and copy can target another root.</li>
+      <li>The same menu opens with a right-click or a long-press on a file or folder, and with the context menu key or Shift+F10.</li>
       <li>A name that already exists is never overwritten. The operation fails with a conflict. Choose <strong>Keep both</strong> to use a free name such as <code>name (1).ext</code>.</li>
       <li>Names may not contain path separators or control characters, end with a dot or space, or use Windows device names such as <code>CON</code>.</li>
     </ul>
@@ -121,7 +124,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.5.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.6.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

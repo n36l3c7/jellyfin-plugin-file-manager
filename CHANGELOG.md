@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-02
+
+### Added
+
+- Right-click (or long-press) on a file or folder opens its action menu.
+- Grid view, switched from the toolbar and remembered by the browser.
+- The grid shows thumbnails for images, and for videos when an image such as `<name>-thumb.jpg`, `<name>-poster.jpg` or `poster.jpg` is in the same folder. Thumbnails load the original image files: the server does not resize them.
+
+### Fixed
+
+- The action menu is no longer cut off at the bottom of the screen: it opens upwards when needed and scrolls when it is taller than the window.
+
 ## [0.5.0] - 2027-01-02
 
 ### Added
@@ -89,7 +101,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Path guard: nothing outside the configured roots is reachable, and symbolic links are followed only when their target stays inside the same root.
 - Administrator-only access.
 
-[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.6.0
 [0.5.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.5.0
 [0.4.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.4.0
 [0.3.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.3.0

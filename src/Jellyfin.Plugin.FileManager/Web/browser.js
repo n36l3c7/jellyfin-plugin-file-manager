@@ -1,5 +1,10 @@
 const PLUGIN_ID = 'a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5';
 const STORAGE_KEY = 'fileManager.location';
+const VIEW_MODE_KEY = 'fileManager.viewMode';
+const MENU_MARGIN = 8;
+const SIDECAR_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
+const MAX_THUMBNAIL_REQUESTS = 4;
+const MAX_CACHED_THUMBNAILS = 500;
 const SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 const SETTINGS_PAGE = 'configurationpage?name=filemanagerconfig';
 const INVALID_NAME_CHARACTERS = /[/\\]/;
@@ -54,6 +59,24 @@ function fileKind(entry) {
     return Object.keys(FILE_KINDS).find((kind) => FILE_KINDS[kind].includes(extension)) ?? null;
 }
 
+// The image shown for a video: one named after it, else the artwork of its folder.
+// files maps lower-case names to the files of that folder.
+function findSidecar(video, files) {
+    const base = video.Name.slice(0, video.Name.lastIndexOf('.')).toLowerCase();
+    const names = [`${base}-thumb`, `${base}-poster`, `${base}-fanart`, base,
+        'poster', 'folder', 'thumb', 'fanart', 'backdrop'];
+    for (const name of names) {
+        for (const extension of SIDECAR_EXTENSIONS) {
+            const file = files.get(`${name}.${extension}`);
+            if (file) {
+                return file;
+            }
+        }
+    }
+
+    return null;
+}
+
 function parentPath(path) {
     return path.split('/').slice(0, -1).join('/');
 }
@@ -72,6 +95,23 @@ function saveLocation(location) {
         sessionStorage.setItem(STORAGE_KEY, JSON.stringify(location));
     } catch {
         // Remembering the location is optional, browsing works without storage.
+    }
+}
+
+function readViewMode() {
+    try {
+        return localStorage.getItem(VIEW_MODE_KEY) === 'grid' ? 'grid' : 'list';
+    } catch {
+        // Storage is unavailable: use the default view.
+        return 'list';
+    }
+}
+
+function saveViewMode(mode) {
+    try {
+        localStorage.setItem(VIEW_MODE_KEY, mode);
+    } catch {
+        // Remembering the view is optional.
     }
 }
 
@@ -223,6 +263,33 @@ function createCell(content, className) {
     const cell = createElement('td', className);
     cell.append(content);
     return cell;
+}
+
+// Menu placement
+
+// An anchor is where a menu opens: x, and the top and bottom edges it must not cover.
+function elementAnchor(element) {
+    const box = element.getBoundingClientRect();
+    return { x: box.right, top: box.top, bottom: box.bottom, alignRight: true };
+}
+
+function pointAnchor(x, y) {
+    return { x, top: y, bottom: y, alignRight: false };
+}
+
+// Places a fixed menu that is already in the document: below the anchor, else above it,
+// and in any case inside the viewport.
+function placeMenu(menu, anchor) {
+    const viewportWidth = document.documentElement.clientWidth;
+    const viewportHeight = window.innerHeight;
+    menu.style.maxHeight = `${viewportHeight - 2 * MENU_MARGIN}px`;
+    const { width, height } = menu.getBoundingClientRect();
+    const clamp = (value, max) => Math.max(MENU_MARGIN, Math.min(value, max - MENU_MARGIN));
+    const fitsBelow = anchor.bottom + height <= viewportHeight - MENU_MARGIN;
+    const top = fitsBelow ? anchor.bottom : anchor.top - height;
+    const left = anchor.alignRight ? anchor.x - width : anchor.x;
+    menu.style.left = `${clamp(left, viewportWidth - width)}px`;
+    menu.style.top = `${clamp(top, viewportHeight - height)}px`;
 }
 
 // Dialogs
@@ -807,6 +874,8 @@ export default function (view) {
     const searchTitle = view.querySelector('.fmSearchTitle');
     const searchNote = view.querySelector('.fmSearchNote');
     const searchClear = view.querySelector('.fmSearchClear');
+    const viewToggle = view.querySelector('.fmViewToggle');
+    const grid = view.querySelector('.fmGrid');
     const locationHeader = view.querySelector('.fmLocationColumn');
     const errorBox = view.querySelector('.fmError');
     const notice = view.querySelector('.fmNotice');
@@ -826,6 +895,17 @@ export default function (view) {
     const trashBody = trashTable.querySelector('tbody');
 
     const sort = { key: 'name', ascending: true };
+    let viewMode = readViewMode();
+    // Ticket URLs of thumbnails, pending or resolved, kept for the life of the page.
+    const thumbnailUrls = new Map();
+    // What each thumbnail box of the current grid shows, and the visible ones still to load.
+    const thumbnailSources = new WeakMap();
+    const thumbnailQueue = [];
+    let thumbnailObserver = null;
+    let thumbnailRequests = 0;
+    // Raised whenever the grid is discarded, so late responses are ignored.
+    let thumbnailGeneration = 0;
+    let thumbnailFailureLogged = false;
     let roots = [];
     let listing = null;
     // The folder last asked for; in the trash view only its root matters.
@@ -856,6 +936,13 @@ export default function (view) {
         breadcrumb.hidden = trashMode;
         emptyTrashButton.hidden = !trashMode;
         searchForm.hidden = trashMode;
+        viewToggle.hidden = trashMode;
+        const gridShown = viewMode === 'grid';
+        viewToggle.setAttribute('aria-pressed', String(gridShown));
+        const viewIcon = viewToggle.querySelector('.material-icons');
+        viewIcon.classList.toggle('view_module', !gridShown);
+        viewIcon.classList.toggle('view_list', gridShown);
+        viewToggle.querySelector('.fmLabel').textContent = gridShown ? 'List view' : 'Grid view';
         searchInput.disabled = !listing;
         searchButton.disabled = !listing;
         upButton.disabled = !listing?.Path;
@@ -868,9 +955,14 @@ export default function (view) {
         trashButton.querySelector('.fmLabel').textContent = trashMode ? 'Back to files' : 'Trash';
     }
 
+    // The element that holds the entries of the folder or of the search results.
+    function entryList() {
+        return viewMode === 'grid' ? grid : body;
+    }
+
     function setLoading(loading) {
-        const activeTable = trashMode ? trashTable : table;
-        activeTable.setAttribute('aria-busy', String(loading));
+        const listingView = viewMode === 'grid' ? grid : table;
+        (trashMode ? trashTable : listingView).setAttribute('aria-busy', String(loading));
         emptyTrashButton.disabled = loading || !trashItems?.length;
         if (loading) {
             status.textContent = 'Loading...';
@@ -885,6 +977,11 @@ export default function (view) {
 
     function shownEntries() {
         return (results ?? listing).Entries;
+    }
+
+    function showEntryList(shown) {
+        table.hidden = !shown || viewMode === 'grid';
+        grid.hidden = !shown || viewMode !== 'grid';
     }
 
     function beginRequest(keepMessages) {
@@ -906,7 +1003,7 @@ export default function (view) {
         if (!trashMode) {
             target = listing ? { rootId: listing.RootId, path: listing.Path } : null;
             searchRequest = results && { rootId: results.RootId, path: results.Path, query: results.Query };
-            table.hidden = !listing || shownEntries().length === 0;
+            showEntryList(Boolean(listing) && shownEntries().length > 0);
         }
 
         rootSelect.value = target ? target.rootId : '';
@@ -985,7 +1082,7 @@ export default function (view) {
             return;
         }
 
-        const row = Array.from(body.children).find((candidate) => candidate.dataset.key === path);
+        const row = Array.from(entryList().children).find((candidate) => candidate.dataset.key === path);
         row?.querySelector('.fmRowFocus').focus();
     }
 
@@ -1251,111 +1348,133 @@ export default function (view) {
         await refresh();
     }
 
+    // button is the "more" button of the entry: it gets the focus back when the menu closes.
+    function openMenu(entry, rootId, button, anchor) {
+        closeMenu?.(false);
+        const menu = createElement('div', 'fmMenu');
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', `Actions for ${entry.Name}`);
+
+        const onOutside = (event) => {
+            if (!menu.contains(event.target) && !button.contains(event.target)) {
+                close(false);
+            }
+        };
+        // A fixed menu does not follow its entry when the page moves.
+        const onScroll = (event) => {
+            if (!menu.contains(event.target)) {
+                close();
+            }
+        };
+        const onResize = () => close();
+
+        function close(returnFocus = menu.contains(document.activeElement)) {
+            document.removeEventListener('pointerdown', onOutside, true);
+            document.removeEventListener('scroll', onScroll, true);
+            window.removeEventListener('resize', onResize);
+            menu.remove();
+            button.setAttribute('aria-expanded', 'false');
+            closeMenu = null;
+            if (returnFocus) {
+                button.focus({ preventScroll: true });
+            }
+        }
+
+        const kind = fileKind(entry);
+        const openAction = kind
+            ? [[kind === 'text' ? 'Edit' : 'Preview', () => openFile(entry, rootId, button)]]
+            : [];
+        const archiveActions = [];
+        if (entry.IsDirectory) {
+            archiveActions.push(['Download as zip', () => downloadZip(rootId, entry, button)]);
+        } else if (entry.Name.toLowerCase().endsWith('.zip')) {
+            archiveActions.push(['Extract', () => extractEntry(entry, rootId, button)]);
+        }
+
+        const locationAction = results
+            ? [['Open location', () => openFolder(rootId, parentPath(entry.Path), { focusKey: entry.Path })]]
+            : [];
+        const items = [
+            ...openAction,
+            ...locationAction,
+            ['Rename', () => renameEntry(entry, rootId, button)],
+            ['Move', () => transferEntry(entry, rootId, button, true)],
+            ['Copy', () => transferEntry(entry, rootId, button, false)],
+            ...archiveActions,
+            ['Delete', () => deleteEntry(entry, rootId, button)]
+        ].map(([text, action]) => {
+            const item = createPlainButton(text, () => {
+                close(true);
+                action();
+            });
+            item.setAttribute('role', 'menuitem');
+            item.tabIndex = -1;
+            return item;
+        });
+
+        menu.addEventListener('keydown', (event) => {
+            const index = items.indexOf(document.activeElement);
+            const moves = {
+                ArrowDown: (index + 1) % items.length,
+                ArrowUp: (index + items.length - 1) % items.length,
+                Home: 0,
+                End: items.length - 1
+            };
+
+            if (event.key in moves) {
+                event.preventDefault();
+                event.stopPropagation();
+                items[moves[event.key]].focus();
+            } else if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                close(true);
+            } else if (event.key === 'Tab') {
+                // Focus moves on from the button that opened the menu.
+                close(true);
+            }
+        });
+
+        menu.append(...items);
+        // Outside the page: jellyfin-web may contain or transform it, which would offset and clip the menu.
+        document.body.append(menu);
+        placeMenu(menu, anchor);
+        button.setAttribute('aria-expanded', 'true');
+        document.addEventListener('pointerdown', onOutside, true);
+        document.addEventListener('scroll', onScroll, true);
+        window.addEventListener('resize', onResize);
+        closeMenu = close;
+        items[0].focus();
+    }
+
     function createMoreButton(entry, rootId) {
-        const container = createElement('div', 'fmMenuContainer');
         const button = createIconButton('more_vert', 'More actions', `Actions for ${entry.Name}`);
         button.classList.add('fmRowFocus');
         button.setAttribute('aria-haspopup', 'menu');
         button.setAttribute('aria-expanded', 'false');
-        container.append(button);
-
-        function open() {
-            closeMenu?.();
-            const menu = createElement('div', 'fmMenu');
-            menu.setAttribute('role', 'menu');
-            menu.setAttribute('aria-label', `Actions for ${entry.Name}`);
-
-            const onOutside = (event) => {
-                if (!container.contains(event.target)) {
-                    close(false);
-                }
-            };
-
-            function close(returnFocus) {
-                document.removeEventListener('pointerdown', onOutside, true);
-                menu.remove();
-                button.setAttribute('aria-expanded', 'false');
-                closeMenu = null;
-                if (returnFocus) {
-                    button.focus();
-                }
-            }
-
-            const kind = fileKind(entry);
-            const openAction = kind
-                ? [[kind === 'text' ? 'Edit' : 'Preview', () => openFile(entry, rootId, button)]]
-                : [];
-            const archiveActions = [];
-            if (entry.IsDirectory) {
-                archiveActions.push(['Download as zip', () => downloadZip(rootId, entry, button)]);
-            } else if (entry.Name.toLowerCase().endsWith('.zip')) {
-                archiveActions.push(['Extract', () => extractEntry(entry, rootId, button)]);
-            }
-
-            const locationAction = results
-                ? [['Open location', () => openFolder(rootId, parentPath(entry.Path), { focusKey: entry.Path })]]
-                : [];
-            const items = [
-                ...openAction,
-                ...locationAction,
-                ['Rename', () => renameEntry(entry, rootId, button)],
-                ['Move', () => transferEntry(entry, rootId, button, true)],
-                ['Copy', () => transferEntry(entry, rootId, button, false)],
-                ...archiveActions,
-                ['Delete', () => deleteEntry(entry, rootId, button)]
-            ].map(([text, action]) => {
-                const item = createPlainButton(text, () => {
-                    close(true);
-                    action();
-                });
-                item.setAttribute('role', 'menuitem');
-                item.tabIndex = -1;
-                return item;
-            });
-
-            menu.addEventListener('keydown', (event) => {
-                const index = items.indexOf(document.activeElement);
-                const moves = {
-                    ArrowDown: (index + 1) % items.length,
-                    ArrowUp: (index + items.length - 1) % items.length,
-                    Home: 0,
-                    End: items.length - 1
-                };
-
-                if (event.key in moves) {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    items[moves[event.key]].focus();
-                } else if (event.key === 'Escape') {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    close(true);
-                } else if (event.key === 'Tab') {
-                    // Focus moves on from the button that opened the menu.
-                    close(true);
-                }
-            });
-
-            menu.append(...items);
-            container.append(menu);
-            button.setAttribute('aria-expanded', 'true');
-            document.addEventListener('pointerdown', onOutside, true);
-            closeMenu = close;
-            items[0].focus();
-        }
-
         button.addEventListener('click', () => {
             if (button.getAttribute('aria-expanded') === 'true') {
                 closeMenu(true);
             } else {
-                open();
+                openMenu(entry, rootId, button, elementAnchor(button));
             }
         });
 
-        return container;
+        return button;
     }
 
-    function createFileActions(entry, rootId) {
+    function addContextMenu(element, entry, rootId, button) {
+        element.addEventListener('contextmenu', (event) => {
+            event.preventDefault();
+            // Some browsers report no position when the menu is asked for with the keyboard.
+            const anchor = event.clientX || event.clientY
+                ? pointAnchor(event.clientX, event.clientY)
+                : elementAnchor(element);
+            openMenu(entry, rootId, button, anchor);
+        });
+    }
+
+    function createFileActions(entry, rootId, moreButton) {
         const actions = createElement('div', 'fmActions');
         if (!entry.IsDirectory) {
             const button = createIconButton('file_download', 'Download', `Download ${entry.Name}`);
@@ -1363,7 +1482,7 @@ export default function (view) {
             actions.append(button);
         }
 
-        actions.append(createMoreButton(entry, rootId));
+        actions.append(moreButton);
         return actions;
     }
 
@@ -1385,12 +1504,16 @@ export default function (view) {
         container.append(name);
 
         if (entry.IsLink) {
-            const linkIcon = createIcon('link', 'fmLinkIcon');
-            linkIcon.title = 'Symbolic link';
-            container.append(linkIcon, createElement('span', 'fmHidden', '(symbolic link)'));
+            container.append(...createLinkMark());
         }
 
         return container;
+    }
+
+    function createLinkMark() {
+        const linkIcon = createIcon('link', 'fmLinkIcon');
+        linkIcon.title = 'Symbolic link';
+        return [linkIcon, createElement('span', 'fmHidden', '(symbolic link)')];
     }
 
     function createRow(entry) {
@@ -1402,11 +1525,147 @@ export default function (view) {
             row.append(createCell(parentPath(entry.Path) || '/', 'fmLocationCell'));
         }
 
+        const moreButton = createMoreButton(entry, listing.RootId);
         row.append(
             createCell(entry.IsDirectory ? '' : formatSize(entry.Size), 'fmSizeCell'),
             createCell(modified, 'fmModified'),
-            createCell(createFileActions(entry, listing.RootId)));
+            createCell(createFileActions(entry, listing.RootId, moreButton)));
+        addContextMenu(row, entry, listing.RootId, moreButton);
         return row;
+    }
+
+    function stopThumbnails() {
+        thumbnailGeneration++;
+        thumbnailObserver?.disconnect();
+        thumbnailObserver = null;
+        thumbnailQueue.length = 0;
+    }
+
+    function observeThumbnails() {
+        thumbnailObserver = new IntersectionObserver((records, observer) => {
+            records.filter((record) => record.isIntersecting).forEach((record) => {
+                observer.unobserve(record.target);
+                thumbnailQueue.push(record.target);
+            });
+            loadQueuedThumbnails();
+        }, { rootMargin: '200px' });
+    }
+
+    function loadQueuedThumbnails() {
+        while (thumbnailQueue.length > 0 && thumbnailRequests < MAX_THUMBNAIL_REQUESTS) {
+            showThumbnail(thumbnailQueue.shift());
+        }
+    }
+
+    function fetchThumbnailUrl(key, rootId, path) {
+        let url = thumbnailUrls.get(key);
+        if (url) {
+            return url;
+        }
+
+        thumbnailRequests++;
+        url = postJson('FileManager/DownloadTickets', { RootId: rootId, Path: path, Inline: true })
+            .then(({ Ticket }) => ApiClient.getUrl(`FileManager/Downloads/${encodeURIComponent(Ticket)}`))
+            .catch((error) => {
+                thumbnailUrls.delete(key);
+                throw error;
+            })
+            .finally(() => {
+                thumbnailRequests--;
+                loadQueuedThumbnails();
+            });
+        thumbnailUrls.set(key, url);
+        if (thumbnailUrls.size > MAX_CACHED_THUMBNAILS) {
+            thumbnailUrls.delete(thumbnailUrls.keys().next().value);
+        }
+
+        return url;
+    }
+
+    // The icon stays in place until the image has loaded, and for good when it cannot be.
+    async function showThumbnail(box) {
+        const { rootId, source } = thumbnailSources.get(box);
+        const key = JSON.stringify([rootId, source.Path, source.Modified]);
+        const generation = thumbnailGeneration;
+        let url;
+        try {
+            url = await fetchThumbnailUrl(key, rootId, source.Path);
+        } catch (error) {
+            if (!thumbnailFailureLogged) {
+                thumbnailFailureLogged = true;
+                console.debug('A thumbnail is not available.', error);
+            }
+
+            return;
+        }
+
+        if (generation !== thumbnailGeneration) {
+            return;
+        }
+
+        const image = createElement('img');
+        image.alt = '';
+        image.decoding = 'async';
+        image.loading = 'lazy';
+        image.draggable = false;
+        image.addEventListener('load', () => box.classList.add('fmThumbLoaded'));
+        image.addEventListener('error', () => {
+            // The ticket may have expired: the next render asks for a new one.
+            thumbnailUrls.delete(key);
+            image.remove();
+        });
+        image.src = url;
+        box.append(image);
+    }
+
+    // files is null where the other files of the folder are unknown, as in search results.
+    function createThumbnail(entry, rootId, files) {
+        const box = createElement('span', 'fmThumb');
+        box.append(createIcon(entry.IsDirectory ? 'folder' : 'insert_drive_file', 'fmTileIcon'));
+        const kind = fileKind(entry);
+        let source = kind === 'image' ? entry : null;
+        if (kind === 'video') {
+            box.append(createIcon('play_arrow', 'fmVideoBadge'));
+            source = files && findSidecar(entry, files);
+        }
+
+        if (source) {
+            thumbnailSources.set(box, { rootId, source });
+            thumbnailObserver.observe(box);
+        }
+
+        return box;
+    }
+
+    function createTile(entry, files) {
+        const rootId = listing.RootId;
+        const tile = createElement('li', 'fmTile');
+        tile.dataset.key = entry.Path;
+
+        const main = createPlainButton('', () => {
+            if (entry.IsDirectory) {
+                openFolder(rootId, entry.Path);
+            } else if (fileKind(entry)) {
+                openFile(entry, rootId, main);
+            } else {
+                download(rootId, entry, main);
+            }
+        });
+        main.classList.add('fmTileMain');
+        main.title = entry.Name;
+        main.append(createThumbnail(entry, rootId, files), createElement('span', 'fmTileName', entry.Name));
+        if (results) {
+            main.append(createElement('span', 'fmTileLocation', parentPath(entry.Path) || '/'));
+        }
+
+        if (entry.IsLink) {
+            main.append(...createLinkMark());
+        }
+
+        const moreButton = createMoreButton(entry, rootId);
+        tile.append(main, moreButton);
+        addContextMenu(tile, entry, rootId, moreButton);
+        return tile;
     }
 
     function createTrashRow(item, rootId) {
@@ -1439,8 +1698,21 @@ export default function (view) {
         closeMenu?.();
         table.classList.toggle('fmSearching', results !== null);
         locationHeader.hidden = !results;
-        body.replaceChildren(...sortEntries(shownEntries(), sort).map(createRow));
-        table.hidden = shownEntries().length === 0;
+        stopThumbnails();
+        body.replaceChildren();
+        grid.replaceChildren();
+        const entries = sortEntries(shownEntries(), sort);
+        if (viewMode === 'grid') {
+            observeThumbnails();
+            const files = results ? null : new Map(entries
+                .filter((entry) => !entry.IsDirectory)
+                .map((entry) => [entry.Name.toLowerCase(), entry]));
+            grid.append(...entries.map((entry) => createTile(entry, files)));
+        } else {
+            body.append(...entries.map(createRow));
+        }
+
+        showEntryList(entries.length > 0);
     }
 
     function renderSortState() {
@@ -1476,12 +1748,14 @@ export default function (view) {
     }
 
     // Rendering replaces or disables controls; keyboard users must not lose their place.
-    // Within the same place the focus returns to the row it was on, or to the row named by focusKey.
+    // Within the same place the focus returns to the entry it was on, or to the one named by focusKey.
     function renderKeepingFocus(rows, render, { samePlace = true, focusKey } = {}) {
+        // An open menu is outside the page: closing it first puts the focus back on its entry.
+        closeMenu?.();
         const previous = view.contains(document.activeElement) ? document.activeElement : null;
-        const previousRow = previous?.closest('tbody tr');
+        const previousRow = previous?.closest('[data-key]');
         const key = focusKey ?? previousRow?.dataset.key;
-        const index = previousRow?.sectionRowIndex;
+        const index = previousRow ? Array.from(previousRow.parentElement.children).indexOf(previousRow) : 0;
         render();
 
         if (!previous || (previous.isConnected && !previous.disabled && previous.offsetParent !== null)) {
@@ -1491,7 +1765,7 @@ export default function (view) {
         let control = rows.querySelector('button');
         if (samePlace) {
             const row = Array.from(rows.children).find((candidate) => candidate.dataset.key === key)
-                || rows.children[Math.min(index ?? 0, rows.children.length - 1)];
+                || rows.children[Math.min(index, rows.children.length - 1)];
             control = row?.querySelector('.fmRowFocus');
         }
 
@@ -1501,7 +1775,7 @@ export default function (view) {
     function showListing(result, focusKey) {
         const samePlace = focusKey !== undefined
             || (listing?.RootId === result.RootId && listing?.Path === result.Path);
-        renderKeepingFocus(body, () => {
+        renderKeepingFocus(entryList(), () => {
             listing = result;
             target = { rootId: result.RootId, path: result.Path };
             if (results) {
@@ -1554,7 +1828,7 @@ export default function (view) {
                 return;
             }
 
-            renderKeepingFocus(body, () => {
+            renderKeepingFocus(entryList(), () => {
                 results = result;
                 updateToolbar();
                 renderSearchState();
@@ -1653,7 +1927,8 @@ export default function (view) {
         closeMenu?.();
         trashMode = enabled;
         leaveSearch();
-        table.hidden = true;
+        stopThumbnails();
+        showEntryList(false);
         clearTrash();
         updateToolbar();
     }
@@ -1672,8 +1947,10 @@ export default function (view) {
         leaveSearch();
         closeMenu?.();
         breadcrumb.replaceChildren();
+        stopThumbnails();
         body.replaceChildren();
-        table.hidden = true;
+        grid.replaceChildren();
+        showEntryList(false);
     }
 
     function isAvailable(rootId) {
@@ -1790,6 +2067,14 @@ export default function (view) {
         }
     });
     searchClear.addEventListener('click', closeSearch);
+    viewToggle.addEventListener('click', () => {
+        viewMode = viewMode === 'grid' ? 'list' : 'grid';
+        saveViewMode(viewMode);
+        updateToolbar();
+        if (listing) {
+            renderRows();
+        }
+    });
     newFolderButton.addEventListener('click', createFolder);
     uploadButton.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => {
@@ -1852,6 +2137,7 @@ export default function (view) {
     view.addEventListener('viewshow', reload);
     view.addEventListener('viewbeforehide', () => {
         closeMenu?.();
+        stopThumbnails();
         view.querySelectorAll('dialog').forEach((dialog) => dialog.close());
     });
 }
