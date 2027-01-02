@@ -26,4 +26,16 @@ public class PluginConfiguration : BasePluginConfiguration
     /// Gets or sets the largest accepted upload in MiB. Zero means no limit.
     /// </summary>
     public int MaxUploadSizeMiB { get; set; }
+
+    /// <summary>
+    /// Gets or sets the largest total size in MiB of the files extracted from one
+    /// archive. Zero means no limit.
+    /// </summary>
+    public int MaxExtractSizeMiB { get; set; } = 51200;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the media library is scanned shortly
+    /// after files were changed through the plugin.
+    /// </summary>
+    public bool ScanLibraryAfterChanges { get; set; } = true;
 }

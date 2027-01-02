@@ -128,8 +128,9 @@ public static class SafeFile
         {
             stream = new FileStream(path.FullPath, options);
         }
-        catch (IOException ex) when (mode == FileMode.CreateNew && EntryExists(path.FullPath))
+        catch (Exception ex) when (mode == FileMode.CreateNew && ex is (IOException or UnauthorizedAccessException) && EntryExists(path.FullPath))
         {
+            // Windows denies access if the name belongs to a folder.
             throw new FileManagerException(FileManagerError.AlreadyExists, "An item with this name already exists.", ex);
         }
         catch (Exception ex) when (FileSystemErrors.Translate(ex) is { } translated)

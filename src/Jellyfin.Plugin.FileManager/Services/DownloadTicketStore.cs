@@ -33,6 +33,7 @@ public sealed class DownloadTicketStore
 
     private readonly Lock _issueGate = new();
     private readonly ConcurrentDictionary<string, Entry> _tickets = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _activeArchives = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
     private long _issued;
 
@@ -54,6 +55,50 @@ public sealed class DownloadTicketStore
     /// <returns>The new ticket.</returns>
     public DownloadTicket Issue(string rootId, string relativePath, bool inline = false)
     {
+        return Issue(rootId, relativePath, inline ? Kind.Inline : Kind.Attachment);
+    }
+
+    /// <summary>
+    /// Issues a ticket to download a file or folder as an archive. It is not valid for plain downloads.
+    /// </summary>
+    /// <param name="rootId">The root identifier.</param>
+    /// <param name="relativePath">The path relative to the root.</param>
+    /// <returns>The new ticket.</returns>
+    public DownloadTicket IssueArchive(string rootId, string relativePath)
+    {
+        return Issue(rootId, relativePath, Kind.Archive);
+    }
+
+    /// <summary>
+    /// Looks up the file a ticket was issued for. Tickets stay usable until they
+    /// expire so that ranged and resumed downloads keep working.
+    /// </summary>
+    /// <param name="ticket">The ticket token.</param>
+    /// <returns>The root identifier and relative path the ticket grants access to, and whether the file is shown inline.</returns>
+    /// <exception cref="FileManagerException">The ticket is unknown, expired or meant for an archive.</exception>
+    public (string RootId, string RelativePath, bool Inline) Redeem(string ticket)
+    {
+        var entry = Find(ticket, archive: false);
+        return (entry.RootId, entry.RelativePath, entry.Kind == Kind.Inline);
+    }
+
+    /// <summary>
+    /// Looks up the file or folder an archive ticket was issued for. Creating an
+    /// archive is expensive, so each ticket only allows one download at a time.
+    /// </summary>
+    /// <param name="ticket">The ticket token.</param>
+    /// <returns>The download, which blocks the ticket until it is disposed.</returns>
+    /// <exception cref="FileManagerException">The ticket is unknown, expired, in use or not meant for an archive.</exception>
+    public ArchiveLease RedeemArchive(string ticket)
+    {
+        var entry = Find(ticket, archive: true);
+        return _activeArchives.TryAdd(ticket, true)
+            ? new ArchiveLease(entry.RootId, entry.RelativePath, () => _activeArchives.TryRemove(ticket, out _))
+            : throw Invalid();
+    }
+
+    private DownloadTicket Issue(string rootId, string relativePath, Kind kind)
+    {
         lock (_issueGate)
         {
             var now = _timeProvider.GetUtcNow();
@@ -66,27 +111,24 @@ public sealed class DownloadTicketStore
             }
 
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            var expires = now + (inline ? InlineLifetime : Lifetime);
-            _tickets[token] = new Entry(rootId, relativePath, inline, expires, ++_issued);
+            var expires = now + (kind == Kind.Inline ? InlineLifetime : Lifetime);
+            _tickets[token] = new Entry(rootId, relativePath, kind, expires, ++_issued);
             return new DownloadTicket(token, expires);
         }
     }
 
-    /// <summary>
-    /// Looks up the file a ticket was issued for. Tickets stay usable until they
-    /// expire so that ranged and resumed downloads keep working.
-    /// </summary>
-    /// <param name="ticket">The ticket token.</param>
-    /// <returns>The root identifier and relative path the ticket grants access to, and whether the file is shown inline.</returns>
-    /// <exception cref="FileManagerException">The ticket is unknown or expired.</exception>
-    public (string RootId, string RelativePath, bool Inline) Redeem(string ticket)
+    private Entry Find(string ticket, bool archive)
     {
-        if (_tickets.TryGetValue(ticket, out var entry) && entry.Expires > _timeProvider.GetUtcNow())
-        {
-            return (entry.RootId, entry.RelativePath, entry.Inline);
-        }
+        return _tickets.TryGetValue(ticket, out var entry)
+            && entry.Expires > _timeProvider.GetUtcNow()
+            && (entry.Kind == Kind.Archive) == archive
+                ? entry
+                : throw Invalid();
+    }
 
-        throw new FileManagerException(FileManagerError.TicketInvalid, "The download link is invalid or has expired.");
+    private static FileManagerException Invalid()
+    {
+        return new FileManagerException(FileManagerError.TicketInvalid, "The download link is invalid or has expired.");
     }
 
     private void RemoveExpired(DateTimeOffset now)
@@ -100,5 +142,12 @@ public sealed class DownloadTicketStore
         }
     }
 
-    private sealed record Entry(string RootId, string RelativePath, bool Inline, DateTimeOffset Expires, long Number);
+    private enum Kind
+    {
+        Attachment,
+        Inline,
+        Archive,
+    }
+
+    private sealed record Entry(string RootId, string RelativePath, Kind Kind, DateTimeOffset Expires, long Number);
 }

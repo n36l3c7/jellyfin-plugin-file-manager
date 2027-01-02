@@ -72,6 +72,16 @@
           <td><code>0</code></td>
           <td>Largest file accepted by an upload. <code>0</code> means no limit.</td>
         </tr>
+        <tr>
+          <th scope="row">Scan libraries after changes <code>ScanLibraryAfterChanges</code></th>
+          <td><code>true</code></td>
+          <td>Starts a library scan of all libraries one minute after the last change made with the file manager. Turn it off to scan manually.</td>
+        </tr>
+        <tr>
+          <th scope="row">Maximum extracted size (MiB) <code>MaxExtractSizeMiB</code></th>
+          <td><code>51200</code></td>
+          <td>Largest total size that a zip archive may extract to. <code>0</code> means no limit. Free disk space is not checked before extraction, so keep the limit below the free space of the volume.</td>
+        </tr>
       </tbody>
     </table>
 
@@ -95,6 +105,8 @@
   &lt;/Roots&gt;
   &lt;TrashRetentionDays&gt;30&lt;/TrashRetentionDays&gt;
   &lt;MaxUploadSizeMiB&gt;0&lt;/MaxUploadSizeMiB&gt;
+  &lt;ScanLibraryAfterChanges&gt;true&lt;/ScanLibraryAfterChanges&gt;
+  &lt;MaxExtractSizeMiB&gt;51200&lt;/MaxExtractSizeMiB&gt;
 &lt;/PluginConfiguration&gt;</code></pre>
 
     <p>The <code>Id</code> value is an example; the settings page generates the real one.</p>
@@ -113,7 +125,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.3.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.4.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

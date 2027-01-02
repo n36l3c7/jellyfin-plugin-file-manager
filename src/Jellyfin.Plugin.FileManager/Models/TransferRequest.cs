@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 namespace Jellyfin.Plugin.FileManager.Models;
 
 /// <summary>
-/// Describes a file or folder to move or copy.
+/// Describes a file or folder to move or copy, or an archive to extract.
 /// </summary>
 public sealed class TransferRequest
 {

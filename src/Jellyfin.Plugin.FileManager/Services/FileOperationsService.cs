@@ -124,7 +124,7 @@ public sealed class FileOperationsService
         bool keepBoth,
         CancellationToken cancellationToken)
     {
-        return RunAsync(async () =>
+        return FileSystemErrors.RunAsync(async () =>
         {
             var destinationRoot = _rootProvider.FindRoot(destinationRootId);
             var (source, known, folder) = PrepareTransfer(rootId, path, destinationRootId, destinationPath);
@@ -163,7 +163,7 @@ public sealed class FileOperationsService
         bool keepBoth,
         CancellationToken cancellationToken)
     {
-        return RunAsync(async () =>
+        return FileSystemErrors.RunAsync(async () =>
         {
             var destinationRoot = _rootProvider.FindRoot(destinationRootId);
             var (source, known, folder) = PrepareTransfer(rootId, path, destinationRootId, destinationPath);
@@ -220,7 +220,7 @@ public sealed class FileOperationsService
     {
         ArgumentNullException.ThrowIfNull(content);
 
-        return RunAsync(async () =>
+        return FileSystemErrors.RunAsync(async () =>
         {
             var root = _rootProvider.FindRoot(rootId);
             var folder = PathGuard.Resolve(root, folderPath);
@@ -234,26 +234,15 @@ public sealed class FileOperationsService
             }
 
             long size = 0;
-            var finalName = await StageAsync(
+            var finalName = await StagedEntry.WriteAsync(
                 folder,
                 name,
                 isDirectory: false,
                 keepBoth,
+                TemporaryNamer,
                 async staging => size = await ReceiveAsync(content, staging, limit, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
             return EntryFactory.CreateResult(root, folder, finalName, new KnownEntry(false, false, size, DateTime.UtcNow));
         });
-    }
-
-    private static async Task<T> RunAsync<T>(Func<Task<T>> operation)
-    {
-        try
-        {
-            return await operation().ConfigureAwait(false);
-        }
-        catch (Exception ex) when (FileSystemErrors.Translate(ex) is { } translated)
-        {
-            throw translated;
-        }
     }
 
     // On a case-insensitive file system the new name "exists" because it is the
@@ -271,7 +260,7 @@ public sealed class FileOperationsService
     }
 
     // Returns the number of bytes received.
-    private static async Task<long> ReceiveAsync(Stream content, Staging staging, long limit, CancellationToken cancellationToken)
+    private static async Task<long> ReceiveAsync(Stream content, StagedEntry staging, long limit, CancellationToken cancellationToken)
     {
         var output = staging.CreateFile(staging.Path);
         await using (output.ConfigureAwait(false))
@@ -292,7 +281,7 @@ public sealed class FileOperationsService
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                 }
 
-                BestEffort(() => SafeFile.SetPermissions(output.SafeFileHandle, DefaultFilePermissions));
+                EntryOperations.BestEffort(() => SafeFile.SetPermissions(output.SafeFileHandle, DefaultPermissions.ForFiles));
                 output.Flush(flushToDisk: true);
                 return total;
             }
@@ -303,54 +292,9 @@ public sealed class FileOperationsService
         }
     }
 
-    // What a program that asks for no particular permissions would get. The
-    // process-wide mask can only be read without changing it through this file.
-    private static UnixFileMode DefaultFilePermissions()
-    {
-        const int ReadWriteForAll = 0b110_110_110;
-        const int WriteForGroupAndOthers = 0b000_010_010;
-        const string Prefix = "Umask:";
-
-        var mask = WriteForGroupAndOthers;
-        if (OperatingSystem.IsLinux())
-        {
-            var line = File.ReadLines("/proc/self/status").FirstOrDefault(line => line.StartsWith(Prefix, StringComparison.Ordinal));
-            if (line is not null)
-            {
-                mask = Convert.ToInt32(line[Prefix.Length..].Trim(), 8);
-            }
-        }
-
-        return (UnixFileMode)(ReadWriteForAll & ~mask);
-    }
-
     private static Fingerprint ReadFingerprint(FileStream file)
     {
         return new Fingerprint(RandomAccess.GetLength(file.SafeFileHandle), File.GetLastWriteTimeUtc(file.SafeFileHandle));
-    }
-
-    // Some network file systems support neither permissions nor setting times.
-    // The contents are what matters.
-    private static void BestEffort(Action action)
-    {
-        try
-        {
-            action();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FileManagerException)
-        {
-        }
-    }
-
-    // Folders stay private while they are filled. Their permissions come last,
-    // from the innermost outwards, because they may forbid the server any change.
-    private static void ApplyFolderPermissions(TreeCopy copy, ResolvedPath staging, ResolvedPath final)
-    {
-        foreach (var (folder, permissions) in copy.Folders)
-        {
-            var published = folder with { FullPath = final.FullPath + folder.FullPath[staging.FullPath.Length..] };
-            BestEffort(() => SafeFile.SetFolderPermissions(published, permissions));
-        }
     }
 
     // Deletes exactly what was copied. Files that changed since, and anything
@@ -419,7 +363,7 @@ public sealed class FileOperationsService
         ResolvedPath source,
         ResolvedPath target,
         int depth,
-        Staging staging,
+        StagedEntry staging,
         TreeCopy copy,
         CancellationToken cancellationToken)
     {
@@ -472,7 +416,7 @@ public sealed class FileOperationsService
     private async Task<Fingerprint?> CopyFileAsync(
         ResolvedPath source,
         ResolvedPath target,
-        Staging staging,
+        StagedEntry staging,
         CancellationToken cancellationToken)
     {
         var input = SafeFile.OpenRead(source);
@@ -488,8 +432,8 @@ public sealed class FileOperationsService
 
                 // The file was private until now. It gets the permissions of the
                 // original, never wider ones.
-                BestEffort(() => SafeFile.CopyPermissions(input.SafeFileHandle, output.SafeFileHandle));
-                BestEffort(() => File.SetLastWriteTimeUtc(output.SafeFileHandle, before.Modified));
+                EntryOperations.BestEffort(() => SafeFile.CopyPermissions(input.SafeFileHandle, output.SafeFileHandle));
+                EntryOperations.BestEffort(() => File.SetLastWriteTimeUtc(output.SafeFileHandle, before.Modified));
                 output.Flush(flushToDisk: true);
             }
 
@@ -536,50 +480,19 @@ public sealed class FileOperationsService
         }
 
         var stagingPath = folder;
-        var finalName = await StageAsync(
+        var finalName = await StagedEntry.WriteAsync(
             folder,
             name,
             known.IsDirectory,
             keepBoth,
+            TemporaryNamer,
             staging =>
             {
                 stagingPath = staging.Path;
                 return CopyTreeAsync(source, staging.Path, 0, staging, copy, cancellationToken);
             }).ConfigureAwait(false);
-        ApplyFolderPermissions(copy, stagingPath, folder.Child(finalName));
+        StagedEntry.ApplyFolderPermissions(copy.Folders, stagingPath, folder.Child(finalName));
         return finalName;
-    }
-
-    // Writes under a temporary name in the destination folder, then renames. An
-    // incomplete result is never visible under the final name, and a failure
-    // never removes anything but the temporary entry.
-    private async Task<string> StageAsync(
-        ResolvedPath folder,
-        string name,
-        bool isDirectory,
-        bool keepBoth,
-        Func<Staging, Task> write)
-    {
-        EntryOperations.RequireFree(folder.Child(name), keepBoth);
-        var staging = new Staging(folder.Child(TemporaryNamer(name)));
-        try
-        {
-            await write(staging).ConfigureAwait(false);
-
-            // Same folder, so never a different file system.
-            return EntryOperations.MoveInto(staging.Path, folder, name, isDirectory, keepBoth, EntryMover.Move)
-                ?? throw new FileManagerException(FileManagerError.IoError, "The item cannot be stored.");
-        }
-        catch
-        {
-            // The error that caused the cleanup is the one worth reporting.
-            if (!staging.BelongsToSomeoneElse)
-            {
-                BestEffort(() => EntryOperations.DeleteTree(staging.Path));
-            }
-
-            throw;
-        }
     }
 
     private static FileManagerException IntoItself()
@@ -593,46 +506,6 @@ public sealed class FileOperationsService
     private sealed record Fingerprint(long Length, DateTime Modified)
     {
         public static readonly Fingerprint Folder = new(-1, default);
-    }
-
-    /// <summary>
-    /// The temporary entry an operation writes to.
-    /// </summary>
-    private sealed class Staging(ResolvedPath path)
-    {
-        public ResolvedPath Path { get; } = path;
-
-        /// <summary>
-        /// Gets a value indicating whether the temporary name was already taken, so it must not be cleaned up.
-        /// </summary>
-        public bool BelongsToSomeoneElse { get; private set; }
-
-        public FileStream CreateFile(ResolvedPath target)
-        {
-            return Create(target, () => SafeFile.CreateNew(target));
-        }
-
-        public void CreateFolder(ResolvedPath target)
-        {
-            Create(target, () =>
-            {
-                EntryOperations.CreatePrivateDirectory(target);
-                return true;
-            });
-        }
-
-        private T Create<T>(ResolvedPath target, Func<T> create)
-        {
-            try
-            {
-                return create();
-            }
-            catch (FileManagerException ex) when (ex.Error == FileManagerError.AlreadyExists && target == Path)
-            {
-                BelongsToSomeoneElse = true;
-                throw;
-            }
-        }
     }
 
     private sealed class TreeCopy

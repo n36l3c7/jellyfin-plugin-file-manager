@@ -54,9 +54,17 @@ public sealed class WiringTests
     public void Settings_ConvertAndClampValues(int configured, long expectedBytes)
     {
         var settings = new PluginSettings(
-            () => new PluginConfiguration { MaxUploadSizeMiB = configured, TrashRetentionDays = configured });
+            () => new PluginConfiguration
+            {
+                MaxUploadSizeMiB = configured,
+                MaxExtractSizeMiB = configured,
+                TrashRetentionDays = configured,
+                ScanLibraryAfterChanges = configured > 0,
+            });
 
         Assert.Equal(expectedBytes, settings.MaxUploadSizeBytes);
+        Assert.Equal(expectedBytes, settings.MaxExtractSizeBytes);
+        Assert.Equal(configured > 0, settings.ScanLibraryAfterChanges);
         Assert.Equal(Math.Max(0, configured), settings.TrashRetentionDays);
     }
 
@@ -67,6 +75,8 @@ public sealed class WiringTests
 
         Assert.Equal(30, configuration.TrashRetentionDays);
         Assert.Equal(0, configuration.MaxUploadSizeMiB);
+        Assert.Equal(51200, configuration.MaxExtractSizeMiB);
+        Assert.True(configuration.ScanLibraryAfterChanges);
     }
 
     [Theory]
@@ -242,6 +252,7 @@ public sealed class WiringTests
         var provider = new FakeRootProvider();
         provider.Roots.AddRange(roots);
         services.AddSingleton<IRootProvider>(provider);
+        services.AddSingleton(FakeLibraryManager.Create(() => { }));
         return services.BuildServiceProvider();
     }
 }

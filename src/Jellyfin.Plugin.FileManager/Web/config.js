@@ -71,9 +71,12 @@ export default function (view) {
     const saveButton = view.querySelector('.fmSave');
     const retention = view.querySelector('.fmRetention');
     const maxUpload = view.querySelector('.fmMaxUpload');
+    const maxExtract = view.querySelector('.fmMaxExtract');
+    const scanAfterChanges = view.querySelector('.fmScanAfterChanges');
     const numberFields = [
         { input: retention, label: 'Trash retention' },
-        { input: maxUpload, label: 'Maximum upload size' }
+        { input: maxUpload, label: 'Maximum upload size' },
+        { input: maxExtract, label: 'Maximum extracted size' }
     ];
     let config = null;
     let rows = [];
@@ -119,6 +122,8 @@ export default function (view) {
         updateEmptyState();
         retention.value = String(config.TrashRetentionDays ?? 30);
         maxUpload.value = String(config.MaxUploadSizeMiB ?? 0);
+        maxExtract.value = String(config.MaxExtractSizeMiB ?? 51200);
+        scanAfterChanges.checked = config.ScanLibraryAfterChanges ?? true;
     }
 
     function validate() {
@@ -193,6 +198,8 @@ export default function (view) {
         }));
         config.TrashRetentionDays = Number(retention.value);
         config.MaxUploadSizeMiB = Number(maxUpload.value);
+        config.MaxExtractSizeMiB = Number(maxExtract.value);
+        config.ScanLibraryAfterChanges = scanAfterChanges.checked;
 
         saveButton.disabled = true;
         Dashboard.showLoadingMsg();

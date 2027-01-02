@@ -34,4 +34,10 @@ public sealed class PluginSettings : IPluginSettings
 
     /// <inheritdoc />
     public long MaxUploadSizeBytes => Math.Max(0, _configuration()?.MaxUploadSizeMiB ?? 0) * BytesPerMiB;
+
+    /// <inheritdoc />
+    public long MaxExtractSizeBytes => Math.Max(0, _configuration()?.MaxExtractSizeMiB ?? 0) * BytesPerMiB;
+
+    /// <inheritdoc />
+    public bool ScanLibraryAfterChanges => _configuration()?.ScanLibraryAfterChanges ?? false;
 }

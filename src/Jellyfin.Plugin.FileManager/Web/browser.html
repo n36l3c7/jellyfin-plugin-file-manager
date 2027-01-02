@@ -4,6 +4,13 @@
         #fileManagerPage .content-primary { max-width: 70em; }
         #fileManagerPage .fmToolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5em 1em; }
         #fileManagerPage .fmRootContainer { flex: 1 1 14em; max-width: 24em; margin: 0; }
+        #fileManagerPage .fmSearch { display: flex; flex: 1 1 16em; align-items: flex-end; gap: 0.5em; max-width: 28em; margin: 0; }
+        #fileManagerPage .fmSearch .fmField { flex: 1; min-width: 0; margin: 0; }
+        #fileManagerPage .fmSearch button { margin: 0; }
+        #fileManagerPage .fmSearchHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1em; }
+        #fileManagerPage .fmSearchTitle { min-width: 0; overflow-wrap: anywhere; }
+        #fileManagerPage .fmSearchNote { flex: 1 1 100%; margin: 0 0 0.5em; }
+        #fileManagerPage .fmLocationCell { overflow-wrap: anywhere; }
         #fileManagerPage .fmBreadcrumb { display: flex; flex-wrap: wrap; align-items: center; margin: 1em 0; }
         #fileManagerPage .fmCrumbSeparator { opacity: 0.6; }
         #fileManagerPage .fmPlainButton { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0.3em 0.4em; border-radius: 0.2em; text-align: left; }
@@ -62,7 +69,9 @@
         #fileManagerPage .fmHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
         @media (max-width: 600px) {
             #fileManagerPage .fmModified,
-            #fileManagerPage .fmNarrowHidden { display: none; }
+            #fileManagerPage .fmNarrowHidden,
+            #fileManagerPage .fmSearching .fmColSize,
+            #fileManagerPage .fmSearching .fmSizeCell { display: none; }
             #fileManagerPage .fmColSize { width: 6em; }
             #fileManagerPage .fmColActions { width: 6em; }
             #fileManagerPage .fmTable th,
@@ -101,6 +110,19 @@
                     <span class="material-icons delete_forever" aria-hidden="true"></span>
                     <span>Empty trash</span>
                 </button>
+                <button is="emby-button" type="button" class="raised fmScan">
+                    <span class="material-icons sync" aria-hidden="true"></span>
+                    <span>Scan libraries</span>
+                </button>
+                <form class="fmSearch" role="search">
+                    <label class="fmField">
+                        <span>Search in this folder</span>
+                        <input type="search" class="fmSearchInput" maxlength="255" autocomplete="off" disabled />
+                    </label>
+                    <button is="emby-button" type="submit" class="raised fmSearchButton" disabled>
+                        <span>Search</span>
+                    </button>
+                </form>
             </div>
             <nav class="fmBreadcrumb" aria-label="Breadcrumb"></nav>
             <div class="fmError" role="alert" hidden></div>
@@ -118,12 +140,20 @@
                     <span>Open settings</span>
                 </button>
             </div>
+            <div class="fmSearchHeader" hidden>
+                <h3 class="fmSearchTitle"></h3>
+                <button is="emby-button" type="button" class="raised fmSearchClear">
+                    <span>Clear search</span>
+                </button>
+                <p class="fmSearchNote" role="status"></p>
+            </div>
             <div class="fmDropZone">
                 <p class="fmStatus" role="status"></p>
                 <table class="fmTable fmFiles" hidden>
                     <thead>
                         <tr>
                             <th scope="col" data-sort="name" aria-sort="ascending"><button type="button" class="fmPlainButton">Name</button></th>
+                            <th scope="col" class="fmLocationColumn" hidden>Location</th>
                             <th scope="col" data-sort="size" class="fmColSize"><button type="button" class="fmPlainButton">Size</button></th>
                             <th scope="col" data-sort="modified" class="fmColModified fmModified"><button type="button" class="fmPlainButton">Modified</button></th>
                             <th scope="col" class="fmColActions"><span class="fmHidden">Actions</span></th>

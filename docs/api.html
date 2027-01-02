@@ -57,6 +57,15 @@
   ]
 }</code></pre>
 
+    <h3><code>GET /FileManager/Search?rootId=&amp;path=&amp;query=&amp;limit=</code></h3>
+    <p>Searches for items by name, without regard to case, below the folder <code>path</code>. <code>query</code> is the text to look for. <code>limit</code> is the maximum number of results: 200 by default and 1000 at most. The search never follows symbolic links and stops after 15 seconds.</p>
+    <p>Response object:</p>
+    <ul>
+      <li><code>RootId</code>, <code>Path</code> and <code>Query</code>: the values of the request.</li>
+      <li><code>Entries</code>: an array of entries. The location of each item is given by its <code>Path</code>.</li>
+      <li><code>Truncated</code>: <code>true</code> when there were more results than the limit, or the search stopped after 15 seconds.</li>
+    </ul>
+
     <h2>Change endpoints</h2>
     <p>All endpoints in this section require an administrator session.</p>
 
@@ -99,6 +108,20 @@
     <p>Uploads a file into the folder <code>path</code>. The request body is the raw file bytes, sent with <code>Content-Type: application/octet-stream</code>. The body is streamed to disk. If <code>MaxUploadSizeMiB</code> is set, larger bodies are refused with <code>TooLarge</code>.</p>
     <p>Response: the new file as a <code>FileEntry</code> object.</p>
 
+    <h3><code>POST /FileManager/Archives/Extract</code></h3>
+    <p>Extracts a <code>.zip</code> file into a new folder. <code>RootId</code> and <code>Path</code> name the archive. The new folder is named after the archive and created in <code>DestinationPath</code> of <code>DestinationRootId</code>. With <code>KeepBoth</code> set to <code>true</code>, a free name is used when the name is taken. The request runs until the extraction finishes. Encrypted archives are refused, and the whole archive is refused when an entry has an unsafe path or a duplicate name.</p>
+    <pre><code>{
+  "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f",
+  "Path": "downloads/Example.zip",
+  "DestinationRootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f",
+  "DestinationPath": "films",
+  "KeepBoth": false
+}</code></pre>
+    <p>Response: an object with <code>Entry</code> (the new folder as a <code>FileEntry</code> object) and <code>SkippedLinks</code> (the number of symbolic-link and special entries that were skipped).</p>
+
+    <h3><code>POST /FileManager/LibraryScan</code></h3>
+    <p>Starts a scan of all libraries. Response: <code>204 No Content</code>.</p>
+
     <h2>Trash endpoints</h2>
     <p>All endpoints in this section require an administrator session.</p>
 
@@ -130,6 +153,14 @@
     <h3><code>GET /FileManager/Downloads/{ticket}</code></h3>
     <p>Returns the file bytes. No session is needed: the ticket is the credential. The ticket is valid for two minutes and for one file, or six hours for an inline ticket. The endpoint supports HTTP <code>Range</code> requests.</p>
     <p>Inline responses are sent with <code>X-Content-Type-Options: nosniff</code> and a sandboxing Content-Security-Policy. SVG, HTML and other scriptable types are never served inline.</p>
+
+    <h3><code>POST /FileManager/ArchiveTickets</code></h3>
+    <p>Creates a ticket to download a folder as a zip archive. The request body names the folder:</p>
+    <pre><code>{ "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Path": "films/Documentaries" }</code></pre>
+    <p>Response: <code>Ticket</code> and <code>Expires</code> (UTC time).</p>
+
+    <h3><code>GET /FileManager/Archives/{ticket}</code></h3>
+    <p>Returns the folder as a zip archive, built on the fly and streamed without using disk space or compression. No session is needed: the ticket is the credential. Symbolic links, special files and unreadable items are left out. The request runs until the archive is complete.</p>
 
     <h2>Text endpoints</h2>
     <p>All endpoints in this section require an administrator session. They handle UTF-8 text files up to 1 MiB.</p>
@@ -186,7 +217,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.3.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.4.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

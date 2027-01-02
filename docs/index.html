@@ -32,9 +32,9 @@
     <p>Jellyfin server administrators who want to manage files in their media folders without shell access.</p>
 
     <h2>Current version</h2>
-    <p>Version 0.3.0 adds media preview and a text editor to the file management of 0.2.0. Only administrators can use the page.</p>
+    <p>Version 0.4.0 adds recursive search, zip download and zip extraction, and library scans to the features of 0.3.0. Only administrators can use the page.</p>
 
-    <h2>Features in 0.3.0</h2>
+    <h2>Features in 0.4.0</h2>
     <ul>
       <li>Breadcrumb navigation through configured root folders.</li>
       <li>Sorting by name, size or modification date, with folders first.</li>
@@ -46,16 +46,19 @@
       <li>Upload files from the browser, with progress, cancel and an optional size limit.</li>
       <li>Delete to a per-root trash, with restore, permanent delete and empty trash.</li>
       <li>Name conflicts never overwrite: choose <strong>Keep both</strong> to pick a free name.</li>
+      <li>Recursive search by name below the current folder, showing the location of each result.</li>
+      <li>Download a folder as a zip archive, streamed without using disk space.</li>
+      <li>Extract <code>.zip</code> files into a new folder.</li>
+      <li>Scan libraries manually, or automatically after changes.</li>
       <li>JSON API under <code>/FileManager</code>.</li>
     </ul>
 
     <h2>Roadmap</h2>
     <ul>
-      <li><strong>0.4.0</strong>: recursive search, zip and unzip, library scan trigger.</li>
       <li><strong>0.5.0</strong>: installable plugin repository manifest and release automation.</li>
     </ul>
 
-    <p class="note">Features in the roadmap are not available in version 0.3.0.</p>
+    <p class="note">Features in the roadmap are not available in version 0.4.0.</p>
 
     <h2>Source and license</h2>
     <p>The source code is on <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">GitHub</a>. The project is licensed under GPL-3.0-only.</p>
@@ -63,7 +66,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.3.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.4.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>
