@@ -147,6 +147,79 @@ public sealed class FileBrowserServiceTests : IDisposable
     }
 
     [Fact]
+    public void List_OnWindows_ReportsNoMode()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only.");
+        _temp.CreateFile("file");
+
+        Assert.Null(Assert.Single(_service.List("media", null).Entries).Mode);
+    }
+
+    [Fact]
+    public void ListAndSearch_OnUnix_ReportTheModeOfEntriesThatAreNotLinks()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix only.");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(
+                _temp.CreateFile("file"),
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            File.SetUnixFileMode(
+                _temp.CreateDirectory("folder"),
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupExecute);
+        }
+
+        Links.File(_temp.Combine("link"), _temp.Combine("file"));
+
+        var entries = _service.List("media", null).Entries.ToDictionary(entry => entry.Name);
+        var search = new SearchService(_provider, TimeProvider.System);
+        var found = Assert.Single(search.Search("media", null, "file", 10, TestContext.Current.CancellationToken).Entries);
+
+        Assert.Equal("rw-r--r--", entries["file"].Mode);
+        Assert.Equal("rwx--x---", entries["folder"].Mode);
+        Assert.Null(entries["link"].Mode);
+        Assert.Equal("rw-r--r--", found.Mode);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("dir/inner")]
+    public void GetSpace_Folder_ReportsItsVolume(string? path)
+    {
+        _temp.CreateDirectory("dir", "inner");
+
+        var space = _service.GetSpace("media", path);
+
+        Assert.True(space.TotalBytes > 0);
+        Assert.InRange(space.FreeBytes, 0, space.TotalBytes);
+    }
+
+    [Theory]
+    [InlineData("media", "missing", FileManagerError.NotFound)]
+    [InlineData("media", "file.txt", FileManagerError.NotADirectory)]
+    [InlineData("media", "..", FileManagerError.InvalidPath)]
+    [InlineData("unknown", "", FileManagerError.RootNotFound)]
+    public void GetSpace_Rejected_Throws(string rootId, string path, FileManagerError expected)
+    {
+        _temp.CreateFile("file.txt");
+
+        var exception = Assert.Throws<FileManagerException>(() => _service.GetSpace(rootId, path));
+
+        Assert.Equal(expected, exception.Error);
+    }
+
+    [Fact]
+    public void GetSpace_LinkLeavingTheRoot_Throws()
+    {
+        using var outside = new TempDirectory();
+        Links.Directory(_temp.Combine("link"), outside.Path);
+
+        var exception = Assert.Throws<FileManagerException>(() => _service.GetSpace("media", "link"));
+
+        Assert.Equal(FileManagerError.OutsideRoot, exception.Error);
+    }
+
+    [Fact]
     public void OpenFile_ExistingFile_ReturnsContent()
     {
         _temp.CreateFile("dir/file.txt", "hello");

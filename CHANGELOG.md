@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-02
+
+### Added
+
+- A details panel for the current file or folder, with its main actions.
+- Sorting by name, size or modification date from the toolbar, which also works in the grid view.
+- A status bar with the number of items and the free space of the volume.
+- `Mode` (Unix permission bits) in entries, and `GET /FileManager/Space`, in the API.
+
+### Changed
+
+- Redesigned toolbar with icon buttons, and a combined location and search bar.
+
 ## [0.6.0] - 2027-01-02
 
 ### Added
@@ -101,7 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Path guard: nothing outside the configured roots is reachable, and symbolic links are followed only when their target stays inside the same root.
 - Administrator-only access.
 
-[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.7.0
 [0.6.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.6.0
 [0.5.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.5.0
 [0.4.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.4.0

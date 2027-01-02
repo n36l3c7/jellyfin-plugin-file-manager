@@ -28,6 +28,14 @@
 
     <p>The File Manager page is available to administrators only. Open <strong>Dashboard → File Manager</strong>.</p>
 
+    <h2>The page</h2>
+    <ul>
+      <li>The location bar holds the root selector, the breadcrumbs and the search field.</li>
+      <li>The toolbar holds <strong>Up</strong>, <strong>Refresh</strong>, <strong>Upload</strong>, <strong>New folder</strong>, <strong>Sort by</strong> with its direction button, <strong>List view</strong>, <strong>Grid view</strong>, <strong>Details</strong>, <strong>Scan libraries</strong> and <strong>Trash</strong>. Buttons that show only an icon name themselves in a tooltip.</li>
+      <li>The details panel describes the file or folder that has the focus or was last clicked: kind, size, modification date, permissions (Linux and macOS servers) and, for search results, location. It offers the main actions: open, preview or edit, download, rename and delete. With nothing selected it describes the current folder. Use <strong>Details</strong> to show or hide it; the browser remembers the choice, and it starts open on windows at least 900 pixels wide. On narrow screens it appears below the list. It is not shown in the trash.</li>
+      <li>The status bar shows the number of items or search results and the free space of the volume that holds the current folder.</li>
+    </ul>
+
     <h2>Choose a root</h2>
     <p>The page starts at the list of configured roots. Each root is a folder that an administrator added in the plugin settings. Select a root to open it.</p>
 
@@ -37,7 +45,7 @@
       <li>Use the breadcrumbs to move back up to a parent folder or to the root.</li>
       <li>Sort the list by name, size or modification date. Folders are always listed first.</li>
       <li>Hidden files are shown.</li>
-      <li>Use <strong>Grid view</strong> and <strong>List view</strong> in the toolbar to switch between tiles and a table. The browser remembers the choice. The grid keeps the order last chosen in the table, by name at first. Selecting a tile opens a folder, previews or edits a supported file, and downloads any other file.</li>
+      <li>Use <strong>Grid view</strong> and <strong>List view</strong> in the toolbar to switch between tiles and a table. The browser remembers the choice. The order chosen with <strong>Sort by</strong> or a column header applies to both. Selecting a tile opens a folder, previews or edits a supported file, and downloads any other file.</li>
       <li>The grid shows thumbnails for images, and for videos when an image such as <code>&lt;name&gt;-thumb.jpg</code>, <code>&lt;name&gt;-poster.jpg</code> or <code>poster.jpg</code> is in the same folder. Thumbnails load the original image files: the server does not resize them. Search results show thumbnails for images only.</li>
     </ul>
 
@@ -124,7 +132,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.6.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.7.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

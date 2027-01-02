@@ -104,6 +104,22 @@ public class FileManagerController : ControllerBase
     }
 
     /// <summary>
+    /// Reports the free and total space of the volume that holds a folder.
+    /// </summary>
+    /// <param name="rootId">The root identifier.</param>
+    /// <param name="path">The folder path relative to the root. Omit for the root itself.</param>
+    /// <returns>The space of the volume.</returns>
+    [HttpGet("Space")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<VolumeSpace> GetSpace([FromQuery, Required] string rootId, [FromQuery] string? path)
+    {
+        return Ok(_browser.GetSpace(rootId, path));
+    }
+
+    /// <summary>
     /// Searches a folder and everything below it for names containing a text. Symbolic links are not followed.
     /// </summary>
     /// <param name="rootId">The root identifier.</param>
