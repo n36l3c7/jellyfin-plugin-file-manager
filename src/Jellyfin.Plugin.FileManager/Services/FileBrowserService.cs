@@ -70,6 +70,35 @@ public sealed class FileBrowserService
     }
 
     /// <summary>
+    /// Reports the space of the volume that holds a folder.
+    /// </summary>
+    /// <param name="rootId">The root identifier.</param>
+    /// <param name="relativePath">The folder path relative to the root.</param>
+    /// <returns>The free and total space.</returns>
+    /// <exception cref="FileManagerException">The folder or its volume cannot be read.</exception>
+    public VolumeSpace GetSpace(string rootId, string? relativePath)
+    {
+        var resolved = PathGuard.Resolve(_rootProvider.FindRoot(rootId), relativePath);
+        EntryOperations.RequireDirectory(resolved);
+
+        return FileSystemErrors.Run(() =>
+        {
+            try
+            {
+                // On Unix this queries the file system holding the path itself, so
+                // mounts below the root are reported correctly.
+                var drive = new DriveInfo(resolved.FullPath);
+                return new VolumeSpace(drive.AvailableFreeSpace, drive.TotalSize);
+            }
+            catch (ArgumentException ex)
+            {
+                // Windows only knows the volumes of drive letters, not network shares.
+                throw new FileManagerException(FileManagerError.IoError, "The space of this volume cannot be read.", ex);
+            }
+        });
+    }
+
+    /// <summary>
     /// Validates that a path points to an existing file.
     /// </summary>
     /// <param name="rootId">The root identifier.</param>

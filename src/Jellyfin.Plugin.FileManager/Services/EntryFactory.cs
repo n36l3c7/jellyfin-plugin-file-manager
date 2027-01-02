@@ -25,7 +25,8 @@ internal static class EntryFactory
         var (isDirectory, size) = isLink
             ? DescribeLinkTarget(root, path)
             : (info is DirectoryInfo, ReadSize(info));
-        return new FileEntry(info.Name, path, isDirectory, isLink, size, info.LastWriteTimeUtc);
+        var mode = isLink ? null : ReadMode(info);
+        return new FileEntry(info.Name, path, isDirectory, isLink, size, info.LastWriteTimeUtc, mode);
     }
 
     /// <summary>
@@ -66,6 +67,39 @@ internal static class EntryFactory
         catch (FileManagerException)
         {
             return (false, null);
+        }
+    }
+
+    // Only for entries that are not links: the bits come from the metadata of the entry itself.
+    private static string? ReadMode(FileSystemInfo info)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        try
+        {
+            var mode = info.UnixFileMode;
+
+            // All bits set is how a file that no longer exists is reported.
+            if ((int)mode == -1)
+            {
+                return null;
+            }
+
+            return string.Create(9, mode, static (text, bits) =>
+            {
+                // From UserRead (bit 8) down to OtherExecute (bit 0).
+                for (var i = 0; i < text.Length; i++)
+                {
+                    text[i] = ((int)bits & (1 << (8 - i))) != 0 ? "rwx"[i % 3] : '-';
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 

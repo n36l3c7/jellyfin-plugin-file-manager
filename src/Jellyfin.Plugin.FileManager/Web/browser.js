@@ -1,6 +1,9 @@
 const PLUGIN_ID = 'a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5';
 const STORAGE_KEY = 'fileManager.location';
 const VIEW_MODE_KEY = 'fileManager.viewMode';
+const DETAILS_KEY = 'fileManager.details';
+// Narrower windows start with the details panel closed.
+const DETAILS_MIN_WIDTH = 900;
 const MENU_MARGIN = 8;
 const SIDECAR_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
 const MAX_THUMBNAIL_REQUESTS = 4;
@@ -8,6 +11,8 @@ const MAX_CACHED_THUMBNAILS = 500;
 const SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 const SETTINGS_PAGE = 'configurationpage?name=filemanagerconfig';
 const INVALID_NAME_CHARACTERS = /[/\\]/;
+const ARCHIVE_NAME = /\.(zip|7z|rar|tar|gz|tgz|bz2|xz)$/i;
+const KIND_LABELS = { image: 'Image', video: 'Video', audio: 'Audio', text: 'Text' };
 
 const FILE_KINDS = {
     image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'],
@@ -57,6 +62,18 @@ function fileKind(entry) {
 
     const extension = entry.Name.slice(dot + 1).toLowerCase();
     return Object.keys(FILE_KINDS).find((kind) => FILE_KINDS[kind].includes(extension)) ?? null;
+}
+
+function kindLabel(entry) {
+    if (entry.IsDirectory) {
+        return 'Folder';
+    }
+
+    return KIND_LABELS[fileKind(entry)] ?? (ARCHIVE_NAME.test(entry.Name) ? 'Archive' : 'File');
+}
+
+function countLabel(count, noun) {
+    return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 // The image shown for a video: one named after it, else the artwork of its folder.
@@ -112,6 +129,25 @@ function saveViewMode(mode) {
         localStorage.setItem(VIEW_MODE_KEY, mode);
     } catch {
         // Remembering the view is optional.
+    }
+}
+
+function readDetailsShown() {
+    let saved = null;
+    try {
+        saved = localStorage.getItem(DETAILS_KEY);
+    } catch {
+        // Storage is unavailable: use the default.
+    }
+
+    return saved ? saved === 'on' : window.innerWidth >= DETAILS_MIN_WIDTH;
+}
+
+function saveDetailsShown(shown) {
+    try {
+        localStorage.setItem(DETAILS_KEY, shown ? 'on' : 'off');
+    } catch {
+        // Remembering the panel is optional.
     }
 }
 
@@ -874,7 +910,16 @@ export default function (view) {
     const searchTitle = view.querySelector('.fmSearchTitle');
     const searchNote = view.querySelector('.fmSearchNote');
     const searchClear = view.querySelector('.fmSearchClear');
-    const viewToggle = view.querySelector('.fmViewToggle');
+    const viewList = view.querySelector('.fmViewList');
+    const viewGrid = view.querySelector('.fmViewGrid');
+    const viewSwitch = view.querySelector('.fmViewSwitch');
+    const sortGroup = view.querySelector('.fmSortGroup');
+    const sortSelect = view.querySelector('.fmSortSelect');
+    const sortDirection = view.querySelector('.fmSortDirection');
+    const detailsToggle = view.querySelector('.fmDetailsToggle');
+    const details = view.querySelector('.fmDetails');
+    const countText = view.querySelector('.fmCount');
+    const spaceText = view.querySelector('.fmSpace');
     const grid = view.querySelector('.fmGrid');
     const locationHeader = view.querySelector('.fmLocationColumn');
     const errorBox = view.querySelector('.fmError');
@@ -896,6 +941,12 @@ export default function (view) {
 
     const sort = { key: 'name', ascending: true };
     let viewMode = readViewMode();
+    let detailsShown = readDetailsShown();
+    // The path of the entry the details panel describes.
+    let currentKey = null;
+    let spaceRequestId = 0;
+    // The folder whose free space is on the page.
+    let spaceKey = null;
     // Ticket URLs of thumbnails, pending or resolved, kept for the life of the page.
     const thumbnailUrls = new Map();
     // What each thumbnail box of the current grid shows, and the visible ones still to load.
@@ -936,13 +987,12 @@ export default function (view) {
         breadcrumb.hidden = trashMode;
         emptyTrashButton.hidden = !trashMode;
         searchForm.hidden = trashMode;
-        viewToggle.hidden = trashMode;
-        const gridShown = viewMode === 'grid';
-        viewToggle.setAttribute('aria-pressed', String(gridShown));
-        const viewIcon = viewToggle.querySelector('.material-icons');
-        viewIcon.classList.toggle('view_module', !gridShown);
-        viewIcon.classList.toggle('view_list', gridShown);
-        viewToggle.querySelector('.fmLabel').textContent = gridShown ? 'List view' : 'Grid view';
+        viewSwitch.hidden = trashMode;
+        sortGroup.hidden = trashMode;
+        detailsToggle.hidden = trashMode;
+        viewList.setAttribute('aria-pressed', String(viewMode !== 'grid'));
+        viewGrid.setAttribute('aria-pressed', String(viewMode === 'grid'));
+        detailsToggle.setAttribute('aria-pressed', String(detailsShown));
         searchInput.disabled = !listing;
         searchButton.disabled = !listing;
         upButton.disabled = !listing?.Path;
@@ -952,7 +1002,8 @@ export default function (view) {
         const icon = trashButton.querySelector('.material-icons');
         icon.classList.toggle('delete', !trashMode);
         icon.classList.toggle('arrow_back', trashMode);
-        trashButton.querySelector('.fmLabel').textContent = trashMode ? 'Back to files' : 'Trash';
+        trashButton.title = trashMode ? 'Back to files' : 'Trash';
+        trashButton.setAttribute('aria-label', trashButton.title);
     }
 
     // The element that holds the entries of the folder or of the search results.
@@ -973,6 +1024,21 @@ export default function (view) {
         } else {
             status.textContent = listing?.Entries.length === 0 ? 'This folder is empty' : '';
         }
+
+        renderCount();
+    }
+
+    function renderCount() {
+        let text = '';
+        if (trashMode) {
+            text = trashItems ? countLabel(trashItems.length, 'item') : '';
+        } else if (results) {
+            text = countLabel(results.Entries.length, 'result');
+        } else if (listing) {
+            text = countLabel(listing.Entries.length, 'item');
+        }
+
+        countText.textContent = text;
     }
 
     function shownEntries() {
@@ -1004,6 +1070,7 @@ export default function (view) {
             target = listing ? { rootId: listing.RootId, path: listing.Path } : null;
             searchRequest = results && { rootId: results.RootId, path: results.Path, query: results.Query };
             showEntryList(Boolean(listing) && shownEntries().length > 0);
+            renderDetails();
         }
 
         rootSelect.value = target ? target.rootId : '';
@@ -1618,6 +1685,13 @@ export default function (view) {
         box.append(image);
     }
 
+    // The files a video can take its thumbnail from, unknown in search results.
+    function folderFiles(entries) {
+        return results ? null : new Map(entries
+            .filter((entry) => !entry.IsDirectory)
+            .map((entry) => [entry.Name.toLowerCase(), entry]));
+    }
+
     // files is null where the other files of the folder are unknown, as in search results.
     function createThumbnail(entry, rootId, files) {
         const box = createElement('span', 'fmThumb');
@@ -1631,7 +1705,7 @@ export default function (view) {
 
         if (source) {
             thumbnailSources.set(box, { rootId, source });
-            thumbnailObserver.observe(box);
+            thumbnailObserver?.observe(box);
         }
 
         return box;
@@ -1702,17 +1776,157 @@ export default function (view) {
         body.replaceChildren();
         grid.replaceChildren();
         const entries = sortEntries(shownEntries(), sort);
+        observeThumbnails();
         if (viewMode === 'grid') {
-            observeThumbnails();
-            const files = results ? null : new Map(entries
-                .filter((entry) => !entry.IsDirectory)
-                .map((entry) => [entry.Name.toLowerCase(), entry]));
+            const files = folderFiles(entries);
             grid.append(...entries.map((entry) => createTile(entry, files)));
         } else {
             body.append(...entries.map(createRow));
         }
 
         showEntryList(entries.length > 0);
+        markCurrent();
+        renderDetails();
+    }
+
+    function markCurrent() {
+        [...body.children, ...grid.children].forEach((item) => {
+            if (item.dataset.key === currentKey) {
+                item.setAttribute('aria-current', 'true');
+            } else {
+                item.removeAttribute('aria-current');
+            }
+        });
+    }
+
+    // Focusing or clicking a row or tile makes its entry the current one.
+    function setCurrent(event) {
+        const key = event.target.closest('[data-key]')?.dataset.key;
+        if (key !== undefined && key !== currentKey) {
+            currentKey = key;
+            markCurrent();
+            renderDetails();
+        }
+    }
+
+    function createDetailsButton(action, text, onClick) {
+        const button = createRaisedButton(text, false);
+        button.dataset.action = action;
+        button.addEventListener('click', () => onClick(button));
+        return button;
+    }
+
+    function createEntryDetails(entry) {
+        const rootId = listing.RootId;
+        const facts = [['Kind', kindLabel(entry)]];
+        if (entry.IsLink) {
+            facts.push(['Note', 'Symbolic link']);
+        }
+
+        if (!entry.IsDirectory && typeof entry.Size === 'number') {
+            facts.push(['Size', formatSize(entry.Size)]);
+        }
+
+        facts.push(['Modified', new Date(entry.Modified).toLocaleString()]);
+        if (entry.Mode) {
+            facts.push(['Permissions', entry.Mode]);
+        }
+
+        if (results) {
+            facts.push(['Location', parentPath(entry.Path) || '/']);
+        }
+
+        const list = createElement('dl', 'fmDetailsList');
+        list.append(...facts.flatMap(([term, value]) => [createElement('dt', '', term), createElement('dd', '', value)]));
+
+        const buttons = [];
+        const kind = fileKind(entry);
+        if (entry.IsDirectory) {
+            buttons.push(
+                createDetailsButton('open', 'Open', () => openFolder(rootId, entry.Path)),
+                createDetailsButton('download', 'Download as zip', (button) => downloadZip(rootId, entry, button)));
+        } else {
+            if (kind) {
+                buttons.push(createDetailsButton(
+                    'open', kind === 'text' ? 'Edit' : 'Preview', (button) => openFile(entry, rootId, button)));
+            }
+
+            buttons.push(createDetailsButton('download', 'Download', (button) => download(rootId, entry, button)));
+        }
+
+        buttons.push(
+            createDetailsButton('rename', 'Rename', (button) => renameEntry(entry, rootId, button)),
+            createDetailsButton('delete', 'Delete', (button) => deleteEntry(entry, rootId, button)));
+        const actions = createElement('div', 'fmDetailsActions');
+        actions.append(...buttons);
+
+        return [
+            createThumbnail(entry, rootId, folderFiles(shownEntries())),
+            createElement('h3', 'fmDetailsName', entry.Name),
+            list,
+            actions
+        ];
+    }
+
+    function createFolderDetails() {
+        const root = roots.find((candidate) => candidate.Id === listing.RootId);
+        const name = listing.Path ? listing.Path.split('/').pop() : root?.Name ?? 'Folder';
+        const box = createElement('span', 'fmThumb');
+        box.append(createIcon('folder', 'fmTileIcon'));
+        return [
+            box,
+            createElement('h3', 'fmDetailsName', name),
+            createElement('p', '', countLabel(listing.Entries.length, 'item')),
+            createElement('p', 'fmDetailsSpace', spaceText.textContent)
+        ];
+    }
+
+    // Describes the current entry, or the listed folder when there is none.
+    function renderDetails() {
+        const focused = details.contains(document.activeElement) ? document.activeElement.dataset.action : undefined;
+        details.querySelectorAll('.fmThumb').forEach((box) => thumbnailObserver?.unobserve(box));
+        details.hidden = !detailsShown || trashMode || !listing;
+        if (details.hidden) {
+            details.replaceChildren();
+            return;
+        }
+
+        const entry = shownEntries().find((candidate) => candidate.Path === currentKey);
+        details.replaceChildren(...(entry ? createEntryDetails(entry) : createFolderDetails()));
+        if (focused) {
+            details.querySelector(`[data-action="${focused}"]`)?.focus();
+        }
+    }
+
+    function showSpace(text) {
+        spaceText.textContent = text;
+        const line = details.querySelector('.fmDetailsSpace');
+        if (line) {
+            line.textContent = text;
+        }
+    }
+
+    // Called after every load, so changes to the content are reflected too.
+    async function updateSpace() {
+        const id = ++spaceRequestId;
+        const { rootId, path } = target;
+        const key = JSON.stringify([rootId, path]);
+        if (key !== spaceKey) {
+            spaceKey = key;
+            showSpace('');
+        }
+
+        let text = '';
+        try {
+            const space = await getJson('FileManager/Space', path ? { rootId, path } : { rootId });
+            text = `${formatSize(space.FreeBytes)} free of ${formatSize(space.TotalBytes)}`;
+        } catch {
+            // The free space is informative only: browsing works without it.
+        }
+
+        if (id === spaceRequestId) {
+            showSpace(text);
+        }
     }
 
     function renderSortState() {
@@ -1723,6 +1937,22 @@ export default function (view) {
                 header.removeAttribute('aria-sort');
             }
         });
+        sortSelect.value = sort.key;
+        const label = `Sort direction: ${sort.ascending ? 'ascending' : 'descending'}`;
+        sortDirection.title = label;
+        sortDirection.setAttribute('aria-label', label);
+        const icon = sortDirection.querySelector('.material-icons');
+        icon.classList.toggle('arrow_upward', sort.ascending);
+        icon.classList.toggle('arrow_downward', !sort.ascending);
+    }
+
+    function sortBy(key, ascending) {
+        sort.key = key;
+        sort.ascending = ascending;
+        renderSortState();
+        if (listing) {
+            renderRows();
+        }
     }
 
     function renderBreadcrumb() {
@@ -1758,7 +1988,8 @@ export default function (view) {
         const index = previousRow ? Array.from(previousRow.parentElement.children).indexOf(previousRow) : 0;
         render();
 
-        if (!previous || (previous.isConnected && !previous.disabled && previous.offsetParent !== null)) {
+        // The details panel puts the focus back on its own buttons.
+        if (!previous || details.contains(document.activeElement) || (previous.isConnected && !previous.disabled && previous.offsetParent !== null)) {
             return;
         }
 
@@ -1776,6 +2007,12 @@ export default function (view) {
         const samePlace = focusKey !== undefined
             || (listing?.RootId === result.RootId && listing?.Path === result.Path);
         renderKeepingFocus(entryList(), () => {
+            if (focusKey !== undefined) {
+                currentKey = focusKey;
+            } else if (!samePlace) {
+                currentKey = null;
+            }
+
             listing = result;
             target = { rootId: result.RootId, path: result.Path };
             if (results) {
@@ -1791,6 +2028,7 @@ export default function (view) {
             setLoading(false);
         }, { samePlace, focusKey });
         saveLocation(target);
+        updateSpace();
     }
 
     async function openFolder(rootId, path, { keepMessages = false, focusKey } = {}) {
@@ -1830,11 +2068,13 @@ export default function (view) {
 
             renderKeepingFocus(entryList(), () => {
                 results = result;
+                currentKey = focusKey ?? currentKey;
                 updateToolbar();
                 renderSearchState();
                 renderRows();
                 setLoading(false);
             }, { focusKey });
+            updateSpace();
         } catch (error) {
             await fail(error, id);
         }
@@ -1852,6 +2092,7 @@ export default function (view) {
         renderSearchState();
         if (listing) {
             renderRows();
+            renderCount();
         }
     }
 
@@ -1896,6 +2137,7 @@ export default function (view) {
                 trashTable.hidden = items.length === 0;
                 setLoading(false);
             });
+            updateSpace();
         } catch (error) {
             await fail(error, id);
         }
@@ -1931,6 +2173,7 @@ export default function (view) {
         showEntryList(false);
         clearTrash();
         updateToolbar();
+        renderDetails();
     }
 
     function renderRootOptions() {
@@ -1951,6 +2194,10 @@ export default function (view) {
         body.replaceChildren();
         grid.replaceChildren();
         showEntryList(false);
+        renderDetails();
+        spaceRequestId++;
+        spaceKey = null;
+        showSpace('');
     }
 
     function isAvailable(rootId) {
@@ -2067,13 +2314,33 @@ export default function (view) {
         }
     });
     searchClear.addEventListener('click', closeSearch);
-    viewToggle.addEventListener('click', () => {
-        viewMode = viewMode === 'grid' ? 'list' : 'grid';
+    const setViewMode = (mode) => {
+        if (mode === viewMode) {
+            return;
+        }
+
+        viewMode = mode;
         saveViewMode(viewMode);
         updateToolbar();
         if (listing) {
             renderRows();
         }
+    };
+    viewList.addEventListener('click', () => setViewMode('list'));
+    viewGrid.addEventListener('click', () => setViewMode('grid'));
+    detailsToggle.addEventListener('click', () => {
+        detailsShown = !detailsShown;
+        saveDetailsShown(detailsShown);
+        updateToolbar();
+        renderDetails();
+    });
+    sortSelect.addEventListener('change', () => sortBy(sortSelect.value, true));
+    sortDirection.addEventListener('click', () => sortBy(sort.key, !sort.ascending));
+    [body, grid].forEach((list) => {
+        list.addEventListener('focusin', setCurrent);
+        // Not every browser focuses what is clicked, and not all of a row takes the focus.
+        list.addEventListener('click', setCurrent);
+        list.addEventListener('contextmenu', setCurrent);
     });
     newFolderButton.addEventListener('click', createFolder);
     uploadButton.addEventListener('click', () => fileInput.click());
@@ -2125,12 +2392,7 @@ export default function (view) {
     sortHeaders.forEach((header) => {
         header.querySelector('button').addEventListener('click', () => {
             const key = header.dataset.sort;
-            sort.ascending = sort.key === key ? !sort.ascending : true;
-            sort.key = key;
-            renderSortState();
-            if (listing) {
-                renderRows();
-            }
+            sortBy(key, sort.key === key ? !sort.ascending : true);
         });
     });
 
