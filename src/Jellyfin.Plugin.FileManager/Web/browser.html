@@ -47,6 +47,10 @@
         #fileManagerPage .fmTable tbody tr:hover { background: rgba(128, 128, 128, 0.1); }
         #fileManagerPage .fmTable tbody tr[aria-current] { background: rgba(128, 128, 128, 0.22); }
         #fileManagerPage .fmTable tbody tr[aria-current] td:first-child { box-shadow: inset 0.2em 0 0 var(--jf-palette-primary-main, #00a4dc); }
+        #fileManagerPage .fmTable tbody tr[aria-selected="true"] { background: rgba(0, 164, 220, 0.2); }
+        #fileManagerPage .fmColSelect { width: 2.4em; }
+        #fileManagerPage .fmSelect,
+        #fileManagerPage .fmSelectAll { width: 1.1em; height: 1.1em; margin: 0; cursor: pointer; }
         #fileManagerPage .fmColSize { width: 7em; }
         #fileManagerPage .fmColModified { width: 13em; }
         #fileManagerPage .fmColActions { width: 6.5em; }
@@ -64,6 +68,12 @@
         #fileManagerPage .fmTile:hover { background: rgba(128, 128, 128, 0.1); }
         #fileManagerPage .fmTile[aria-current] { border-color: var(--jf-palette-primary-main, #00a4dc); background: rgba(128, 128, 128, 0.22); }
         #fileManagerPage .fmTileMain { display: flex; flex-direction: column; align-items: center; gap: 0.3em; width: 100%; min-width: 0; padding: 0.4em; text-align: center; }
+        #fileManagerPage .fmTile[aria-selected="true"] { border-color: var(--jf-palette-primary-main, #00a4dc); background: rgba(0, 164, 220, 0.2); }
+        #fileManagerPage .fmTile .fmSelect { position: absolute; top: 0.5em; left: 0.5em; z-index: 2; opacity: 0; }
+        #fileManagerPage .fmTile:hover .fmSelect,
+        #fileManagerPage .fmTile:focus-within .fmSelect,
+        #fileManagerPage .fmTile[aria-selected="true"] .fmSelect,
+        #fileManagerPage .fmSelecting .fmSelect { opacity: 1; }
         #fileManagerPage .fmThumb { position: relative; display: flex; justify-content: center; align-items: center; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 0.3em; }
         #fileManagerPage .fmThumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
         #fileManagerPage .fmThumbLoaded img { opacity: 1; }
@@ -77,7 +87,8 @@
         #fileManagerPage .fmTile:focus-within .fmRowFocus,
         #fileManagerPage .fmTile .fmRowFocus[aria-expanded="true"] { opacity: 1; }
         @media (hover: none) {
-            #fileManagerPage .fmTile .fmRowFocus { opacity: 1; }
+            #fileManagerPage .fmTile .fmRowFocus,
+            #fileManagerPage .fmTile .fmSelect { opacity: 1; }
         }
         #fileManagerPage .fmDialog { box-sizing: border-box; width: min(28em, calc(100vw - 2em)); max-height: calc(100vh - 2em); padding: 1.2em; border: 1px solid rgba(128, 128, 128, 0.5); border-radius: 0.4em; background: var(--jf-palette-background-paper, #202020); color: var(--jf-palette-text-primary, #ddd); overflow-y: auto; }
         #fileManagerPage .fmDialog::backdrop { background: rgba(0, 0, 0, 0.6); }
@@ -105,6 +116,10 @@
         #fileManagerPage .fmPickerList button { display: flex; align-items: center; gap: 0.4em; width: 100%; }
         #fileManagerPage .fmPickerEmpty { padding: 0.6em; opacity: 0.7; }
         #fileManagerPage .fmHidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        #fileManagerPage .fmSelectionBar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em; margin-bottom: 0.5em; padding: 0.4em 0.6em; border: 1px solid var(--jf-palette-primary-main, #00a4dc); border-radius: 0.3em; }
+        #fileManagerPage .fmSelectionBar button { margin: 0; }
+        #fileManagerPage .fmSelectionText { margin-right: auto; }
+        #fileManagerPage .fmDropTarget { outline: 2px dashed currentColor; outline-offset: -2px; background: rgba(128, 128, 128, 0.25); }
         #fileManagerPage .fmMain { display: flex; align-items: flex-start; gap: 1em; }
         #fileManagerPage .fmDropZone { flex: 1 1 0; min-width: 0; container-type: inline-size; }
         #fileManagerPage .fmDetails { display: flex; flex: 0 0 16em; flex-direction: column; gap: 0.5em; box-sizing: border-box; min-width: 0; padding: 1em; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.3em; overflow-wrap: anywhere; }
@@ -229,12 +244,29 @@
                 </button>
                 <p class="fmSearchNote" role="status"></p>
             </div>
+            <div class="fmSelectionBar" role="region" aria-label="Selection" hidden>
+                <span class="fmSelectionText"></span>
+                <button is="emby-button" type="button" class="raised fmSelectionMove">
+                    <span>Move</span>
+                </button>
+                <button is="emby-button" type="button" class="raised fmSelectionCopy">
+                    <span>Copy</span>
+                </button>
+                <button is="emby-button" type="button" class="raised fmSelectionDelete">
+                    <span>Delete</span>
+                </button>
+                <button is="emby-button" type="button" class="raised fmSelectionClear">
+                    <span>Clear selection</span>
+                </button>
+            </div>
+            <p class="fmHidden fmSelectionStatus" role="status"></p>
             <div class="fmMain">
                 <div class="fmDropZone">
                     <p class="fmStatus" role="status"></p>
                     <table class="fmTable fmFiles" hidden>
                         <thead>
                             <tr>
+                                <th scope="col" class="fmColSelect"><input type="checkbox" class="fmSelectAll" aria-label="Select all" /></th>
                                 <th scope="col" data-sort="name" aria-sort="ascending"><button type="button" class="fmPlainButton">Name</button></th>
                                 <th scope="col" class="fmLocationColumn" hidden>Location</th>
                                 <th scope="col" data-sort="size" class="fmColSize"><button type="button" class="fmPlainButton">Size</button></th>

@@ -108,8 +108,38 @@
 
     <p>Rename, move and delete act on a symbolic link itself, never on its target. Copying a folder never follows links: links inside it are skipped and reported. A folder that contains symbolic links cannot be moved to another file system; copy it instead.</p>
 
+    <h2>Select several items</h2>
+    <p>Several files and folders can be selected in the folder view and in search results, but not in the trash.</p>
+    <ul>
+      <li>Use the checkbox of a row or tile, or the checkbox in the table header to select all or none. In the grid view the checkboxes appear when a tile is hovered or focused, once something is selected, and always on touch screens.</li>
+      <li><strong>Ctrl/Cmd+click</strong> adds or removes an item, and <strong>Shift+click</strong> selects everything from the last toggled item to the clicked one.</li>
+      <li>The selection bar shows the number of selected items and the size of the selected files, with <strong>Move</strong>, <strong>Copy</strong>, <strong>Delete</strong> and <strong>Clear selection</strong>. The same group actions appear in the details panel and in the actions menu of a selected item.</li>
+      <li>Items are processed one at a time. When some names already exist in the destination, you are asked once whether to <strong>keep both</strong> or <strong>skip</strong> them. Other failures do not stop the remaining items and are reported at the end.</li>
+      <li>Opening another folder, searching or switching to the trash clears the selection.</li>
+    </ul>
+
+    <h2>Drag and drop</h2>
+    <ul>
+      <li>Drag a file or folder onto a folder, a breadcrumb or the <strong>Up</strong> button to move it there. Dragging a selected item takes the whole selection, and asks for confirmation when it holds more than one item.</li>
+      <li>Hold <strong>Ctrl</strong> (<strong>Option</strong> on macOS) while dropping to copy instead.</li>
+      <li>In search results, items can be dropped onto folders of the results and onto the breadcrumbs.</li>
+      <li>Symbolic links to folders do not accept drops. Dragging entries is not available on touch screens.</li>
+    </ul>
+
+    <h2>Keyboard shortcuts</h2>
+    <p>These work while the focus is on an item of the list or grid.</p>
+    <ul>
+      <li><strong>Arrow Up/Down</strong> (all four arrows in the grid view): move between items. <strong>Home/End</strong>: first and last item.</li>
+      <li><strong>Shift+Arrow</strong>, <strong>Shift+Home/End</strong>: extend the selection.</li>
+      <li><strong>Ctrl/Cmd+Space</strong>: select or deselect the item. <strong>Ctrl/Cmd+A</strong>: select all.</li>
+      <li><strong>Escape</strong>: clear the selection.</li>
+      <li><strong>Delete</strong>: delete the selection, or the item when nothing is selected.</li>
+      <li><strong>F2</strong>: rename the item.</li>
+      <li><strong>Shift+F10</strong> or the context menu key: open the actions menu.</li>
+    </ul>
+
     <h2>Upload files</h2>
-    <p>Use the upload button or drag files onto the folder list. Each upload shows its progress and can be cancelled. If the administrator set a maximum upload size, larger files are refused. Uploads are written under a temporary name and renamed when complete.</p>
+    <p>Use the upload button, or drag files from your computer onto the folder list to upload them into the current folder, or onto a folder in it to upload them there. Folders cannot be uploaded, and files cannot be dropped onto search results or the trash. Each upload shows its progress and can be cancelled. If the administrator set a maximum upload size, larger files are refused. Uploads are written under a temporary name and renamed when complete.</p>
 
     <h2>Delete and trash</h2>
     <ul>
@@ -132,7 +162,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.7.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.8.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

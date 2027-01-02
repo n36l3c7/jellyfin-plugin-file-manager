@@ -2,6 +2,10 @@ const PLUGIN_ID = 'a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5';
 const STORAGE_KEY = 'fileManager.location';
 const VIEW_MODE_KEY = 'fileManager.viewMode';
 const DETAILS_KEY = 'fileManager.details';
+// Marks a drag of listed entries, as opposed to one of files from outside the page.
+const DRAG_TYPE = 'application/x-file-manager-entries';
+// How many failed names a group action reports.
+const MAX_REPORTED_NAMES = 5;
 // Narrower windows start with the details panel closed.
 const DETAILS_MIN_WIDTH = 900;
 const MENU_MARGIN = 8;
@@ -96,6 +100,24 @@ function findSidecar(video, files) {
 
 function parentPath(path) {
     return path.split('/').slice(0, -1).join('/');
+}
+
+// Whether the path is one of the folders among the entries, or lies inside one.
+function isWithinFolders(path, entries) {
+    return entries.some((entry) => entry.IsDirectory && (path === entry.Path || path.startsWith(`${entry.Path}/`)));
+}
+
+// Drops the entries that a folder among them already contains.
+function outermostEntries(entries) {
+    return entries.filter((entry) => !isWithinFolders(parentPath(entry.Path), entries));
+}
+
+// The total size of the files among the entries, or '' when there is none to tell.
+function filesSize(entries) {
+    const files = entries.filter((entry) => !entry.IsDirectory);
+    return files.length > 0 && files.every((entry) => typeof entry.Size === 'number')
+        ? formatSize(files.reduce((total, entry) => total + entry.Size, 0))
+        : '';
 }
 
 function readSavedLocation() {
@@ -445,10 +467,10 @@ async function confirmAction(host, title, message, confirmLabel) {
     return result === true;
 }
 
-async function askKeepBoth(host, name, declineLabel) {
+async function askKeepBoth(host, message, declineLabel) {
     const result = await openDialog(host, {
         title: 'Name already in use',
-        content: [createElement('p', 'fmDialogText', `An item named "${name}" already exists here.`)],
+        content: [createElement('p', 'fmDialogText', message)],
         confirmLabel: 'Keep both',
         cancelLabel: declineLabel,
         submit: () => true
@@ -465,7 +487,8 @@ async function withKeepBoth(host, name, declineLabel, send) {
             throw problem;
         }
 
-        return await askKeepBoth(host, name, declineLabel) ? send(true) : null;
+        const message = `An item named "${name}" already exists here.`;
+        return await askKeepBoth(host, message, declineLabel) ? send(true) : null;
     }
 }
 
@@ -516,7 +539,7 @@ function promptName(host, { title, confirmLabel, initial = '', selectionLength =
 }
 
 // Resolves to { permanent } or to null.
-function confirmDelete(host, name) {
+function confirmDelete(host, question) {
     const checkbox = createElement('input');
     checkbox.type = 'checkbox';
     const label = createElement('label', 'fmCheck');
@@ -524,7 +547,7 @@ function confirmDelete(host, name) {
 
     return openDialog(host, {
         title: 'Delete',
-        content: [createElement('p', 'fmDialogText', `Move "${name}" to the trash?`), label],
+        content: [createElement('p', 'fmDialogText', question), label],
         confirmLabel: 'Move to trash',
         submit: () => ({ permanent: checkbox.checked }),
         onOpen: ({ confirm }) => {
@@ -541,10 +564,9 @@ function locationLabel(roots, rootId, path) {
     return [root ? root.Name : 'Folder', ...path.split('/').filter(Boolean)].join(' / ');
 }
 
-// Resolves to { rootId, path } or to null.
-function pickDestination(host, { roots, entry, rootId, action }) {
-    const move = action === 'Move';
-    const sourcePath = parentPath(entry.Path);
+// Resolves to { rootId, path } or to null. The picker starts at startPath; unchangedPath is the
+// folder of that root where the action would do nothing, and check() may refuse a destination.
+function pickDestination(host, { roots, rootId, startPath, unchangedPath = null, title, action, check }) {
     const label = createElement('label', 'fmField');
     const select = createElement('select');
     select.append(...roots.filter((root) => root.Available).map((root) => {
@@ -565,7 +587,7 @@ function pickDestination(host, { roots, entry, rootId, action }) {
     const message = createElement('p', 'fmDialogError');
     message.setAttribute('role', 'alert');
 
-    let current = { rootId, path: sourcePath };
+    let current = { rootId, path: startPath };
     let loaded = false;
     let requestId = 0;
     let confirmButton = null;
@@ -609,7 +631,7 @@ function pickDestination(host, { roots, entry, rootId, action }) {
             message.textContent = text;
         }
 
-        confirmButton.disabled = !loaded || (move && current.rootId === rootId && current.path === sourcePath);
+        confirmButton.disabled = !loaded || (current.rootId === rootId && current.path === unchangedPath);
         // Entering a folder removes the button that had the focus.
         if (!host.contains(document.activeElement) || document.activeElement.disabled) {
             (list.querySelector('button') || (up.disabled ? select : up)).focus();
@@ -620,10 +642,17 @@ function pickDestination(host, { roots, entry, rootId, action }) {
     up.addEventListener('click', () => show({ rootId: current.rootId, path: parentPath(current.path) }));
 
     return openDialog(host, {
-        title: `${action} "${entry.Name}"`,
+        title,
         content: [label, bar, list, message],
         confirmLabel: `${action} here`,
-        submit: () => (loaded ? current : null),
+        submit: () => {
+            const problem = loaded ? check?.(current) : '';
+            if (problem) {
+                message.textContent = problem;
+            }
+
+            return loaded && !problem ? current : null;
+        },
         onOpen: ({ confirm }) => {
             confirmButton = confirm;
             show(current);
@@ -938,6 +967,13 @@ export default function (view) {
     const trashNote = view.querySelector('.fmTrashNote');
     const trashTable = view.querySelector('.fmTrash');
     const trashBody = trashTable.querySelector('tbody');
+    const selectAll = table.querySelector('.fmSelectAll');
+    const selectionBar = view.querySelector('.fmSelectionBar');
+    const selectionText = view.querySelector('.fmSelectionText');
+    const selectionStatus = view.querySelector('.fmSelectionStatus');
+    // Dragging would take the long press away from touch screens, which opens the menu there.
+    const canDrag = !window.matchMedia('(hover: none)').matches;
+    const isMac = navigator.platform.startsWith('Mac');
 
     const sort = { key: 'name', ascending: true };
     let viewMode = readViewMode();
@@ -970,6 +1006,19 @@ export default function (view) {
     let requestId = 0;
     let activeUpload = null;
     let closeMenu = null;
+    // Paths of the selected entries of the folder or search results on the page.
+    const selection = new Set();
+    // A range runs from the anchor to its end, on top of what was selected when the anchor was set.
+    let rangeAnchor = null;
+    let rangeEnd = null;
+    let rangeBase = new Set();
+    let announcedCount = 0;
+    let groupBusy = false;
+    // The entries being dragged from the listing, and the highlighted drop target.
+    let dragState = null;
+    let dropElement = null;
+    // Set while Ctrl/Cmd+Space has toggled an entry, so releasing Space activates nothing.
+    let spaceToggled = false;
 
     function showError(message) {
         errorBox.textContent = message;
@@ -1219,7 +1268,16 @@ export default function (view) {
     }
 
     async function transferEntry(entry, rootId, control, move) {
-        const destination = await pickDestination(view, { roots, entry, rootId, action: move ? 'Move' : 'Copy' });
+        const action = move ? 'Move' : 'Copy';
+        const startPath = parentPath(entry.Path);
+        const destination = await pickDestination(view, {
+            roots,
+            rootId,
+            startPath,
+            unchangedPath: move ? startPath : null,
+            title: `${action} "${entry.Name}"`,
+            action
+        });
         if (!destination) {
             return;
         }
@@ -1246,7 +1304,13 @@ export default function (view) {
     }
 
     async function extractEntry(entry, rootId, control) {
-        const destination = await pickDestination(view, { roots, entry, rootId, action: 'Extract' });
+        const destination = await pickDestination(view, {
+            roots,
+            rootId,
+            startPath: parentPath(entry.Path),
+            title: `Extract "${entry.Name}"`,
+            action: 'Extract'
+        });
         if (!destination) {
             return;
         }
@@ -1290,7 +1354,7 @@ export default function (view) {
     }
 
     async function deleteEntry(entry, rootId, control) {
-        const choice = await confirmDelete(view, entry.Name);
+        const choice = await confirmDelete(view, `Move "${entry.Name}" to the trash?`);
         if (!choice) {
             return;
         }
@@ -1362,7 +1426,8 @@ export default function (view) {
         });
     }
 
-    async function uploadFiles(files) {
+    // folderPath defaults to the listed folder.
+    async function uploadFiles(files, folderPath) {
         if (!listing || trashMode || files.length === 0) {
             return;
         }
@@ -1372,7 +1437,7 @@ export default function (view) {
             return;
         }
 
-        const destination = { rootId: listing.RootId, path: listing.Path };
+        const destination = { rootId: listing.RootId, path: folderPath ?? listing.Path };
         const upload = { cancelled: false, request: null };
         const failures = [];
         activeUpload = upload;
@@ -1415,12 +1480,255 @@ export default function (view) {
         await refresh();
     }
 
+    // Selection
+
+    function selectedEntries() {
+        return sortEntries(shownEntries(), sort).filter((entry) => selection.has(entry.Path));
+    }
+
+    function shownKeys() {
+        return Array.from(entryList().children, (item) => item.dataset.key);
+    }
+
+    function primaryControl(item) {
+        return item.querySelector('button.fmName, .fmTileMain') ?? item.querySelector('.fmRowFocus');
+    }
+
+    function renderSelection() {
+        const count = selection.size;
+        [...body.children, ...grid.children].forEach((item) => {
+            const selected = selection.has(item.dataset.key);
+            if (selected) {
+                item.setAttribute('aria-selected', 'true');
+            } else {
+                item.removeAttribute('aria-selected');
+            }
+
+            item.querySelector('.fmSelect').checked = selected;
+        });
+        grid.classList.toggle('fmSelecting', count > 0);
+        selectAll.checked = count > 0 && count === entryList().children.length;
+        selectAll.indeterminate = count > 0 && !selectAll.checked;
+        selectionBar.hidden = count === 0;
+        const size = count > 0 ? filesSize(selectedEntries()) : '';
+        selectionText.textContent = size ? `${count} selected, ${size}` : `${count} selected`;
+        if (count !== announcedCount) {
+            announcedCount = count;
+            selectionStatus.textContent = `${count} selected`;
+        }
+    }
+
+    function selectionChanged() {
+        const previousCount = announcedCount;
+        renderSelection();
+        // The details panel describes a selection of two or more.
+        if (previousCount >= 2 || selection.size >= 2) {
+            renderDetails();
+        }
+    }
+
+    // Forgets the selection; the caller renders.
+    function resetSelection() {
+        selection.clear();
+        rangeAnchor = null;
+        rangeEnd = null;
+    }
+
+    function clearSelection() {
+        resetSelection();
+        selectionChanged();
+    }
+
+    function setAnchor(key) {
+        rangeAnchor = key;
+        rangeEnd = key;
+        rangeBase = new Set(selection);
+    }
+
+    function toggleSelected(key, selected) {
+        if (selected) {
+            selection.add(key);
+        } else {
+            selection.delete(key);
+        }
+
+        setAnchor(key);
+        selectionChanged();
+    }
+
+    // Selects from the anchor to the entry, in the displayed order.
+    function selectRange(key) {
+        const keys = shownKeys();
+        if (!keys.includes(rangeAnchor)) {
+            setAnchor(keys.includes(currentKey) ? currentKey : key);
+        }
+
+        const [first, last] = [keys.indexOf(rangeAnchor), keys.indexOf(key)].sort((a, b) => a - b);
+        selection.clear();
+        [...rangeBase, ...keys.slice(first, last + 1)].forEach((path) => selection.add(path));
+        rangeEnd = key;
+        selectionChanged();
+    }
+
+    function selectEverything() {
+        shownKeys().forEach((key) => selection.add(key));
+        selectionChanged();
+    }
+
+    // Gives the focus back to the listing when the control that had it is gone.
+    function focusListing() {
+        const active = document.activeElement;
+        if (trashMode || (active !== document.body && view.contains(active) && active.offsetParent !== null)) {
+            return;
+        }
+
+        const items = Array.from(entryList().children);
+        const item = items.find((candidate) => candidate.dataset.key === currentKey) ?? items[0];
+        (item ? primaryControl(item) : breadcrumb.querySelector('[aria-current]'))?.focus();
+    }
+
+    // Group actions
+
+    function isBusy() {
+        if (groupBusy) {
+            showNotice('Wait for the current operation to finish.');
+        }
+
+        return groupBusy;
+    }
+
+    // Sends one request per entry, asking once about the names that are taken.
+    async function runBatch(entries, { progress, verb, send }) {
+        const conflicts = [];
+        const failures = [];
+        async function attempt(items, keepBoth) {
+            for (const [index, entry] of items.entries()) {
+                showNotice(`${progress} ${index + 1} of ${items.length}\u2026`);
+                try {
+                    await send(entry, keepBoth);
+                } catch (error) {
+                    const problem = await toProblem(error);
+                    if (!keepBoth && problem.code === 'AlreadyExists') {
+                        conflicts.push(entry);
+                    } else {
+                        failures.push({ name: entry.Name, reason: problem.message });
+                    }
+                }
+            }
+        }
+
+        groupBusy = true;
+        showError('');
+        try {
+            await attempt(entries, false);
+            showNotice('');
+            const message = conflicts.length === 1
+                ? '1 item already exists in the destination.'
+                : `${conflicts.length} items already exist in the destination.`;
+            if (conflicts.length > 0 && await askKeepBoth(view, message, 'Skip')) {
+                await attempt(conflicts, true);
+                showNotice('');
+            }
+        } finally {
+            groupBusy = false;
+        }
+
+        if (failures.length > 0) {
+            const names = failures.slice(0, MAX_REPORTED_NAMES).map((failure) => failure.name).join(', ');
+            const more = failures.length - MAX_REPORTED_NAMES;
+            showError(`Could not ${verb} ${countLabel(failures.length, 'item')}: ${names}`
+                + `${more > 0 ? ` and ${more} more` : ''}.\n${failures[0].reason}`);
+        }
+    }
+
+    // One refresh after the whole group.
+    async function finishGroup() {
+        resetSelection();
+        selectionChanged();
+        await refresh();
+        focusListing();
+    }
+
+    async function transferEntries(entries, rootId, destination, move) {
+        // Moving an entry into its own folder would do nothing.
+        const items = move && destination.rootId === rootId
+            ? entries.filter((entry) => parentPath(entry.Path) !== destination.path)
+            : entries;
+        let skippedLinks = 0;
+        await runBatch(items, {
+            progress: move ? 'Moving' : 'Copying',
+            verb: move ? 'move' : 'copy',
+            send: async (entry, keepBoth) => {
+                const result = await postJson(`FileManager/Items/${move ? 'Move' : 'Copy'}`, {
+                    RootId: rootId,
+                    Path: entry.Path,
+                    DestinationRootId: destination.rootId,
+                    DestinationPath: destination.path,
+                    KeepBoth: keepBoth
+                });
+                skippedLinks += result.SkippedLinks;
+            }
+        });
+        if (skippedLinks > 0) {
+            showNotice(`${skippedLinks} symbolic link(s) were skipped.`);
+        }
+
+        await finishGroup();
+    }
+
+    async function transferSelection(move) {
+        if (isBusy()) {
+            return;
+        }
+
+        const entries = outermostEntries(selectedEntries());
+        const { RootId, Path } = listing;
+        const folders = new Set(entries.map((entry) => parentPath(entry.Path)));
+        const commonPath = folders.size === 1 ? [...folders][0] : null;
+        const action = move ? 'Move' : 'Copy';
+        const destination = await pickDestination(view, {
+            roots,
+            rootId: RootId,
+            startPath: commonPath ?? Path,
+            unchangedPath: move ? commonPath : null,
+            title: `${action} ${countLabel(entries.length, 'item')}`,
+            action,
+            check: (candidate) => (candidate.rootId === RootId && isWithinFolders(candidate.path, entries)
+                ? 'A folder cannot be moved or copied into itself. Choose another destination.'
+                : '')
+        });
+        if (destination) {
+            await transferEntries(entries, RootId, destination, move);
+        }
+    }
+
+    async function deleteSelection() {
+        if (isBusy()) {
+            return;
+        }
+
+        const entries = outermostEntries(selectedEntries());
+        const rootId = listing.RootId;
+        const choice = await confirmDelete(view, `Move ${countLabel(entries.length, 'item')} to the trash?`);
+        if (!choice) {
+            return;
+        }
+
+        await runBatch(entries, {
+            progress: 'Deleting',
+            verb: 'delete',
+            send: (entry) => sendDelete('FileManager/Items', { rootId, path: entry.Path, permanent: choice.permanent })
+        });
+        await finishGroup();
+    }
+
     // button is the "more" button of the entry: it gets the focus back when the menu closes.
     function openMenu(entry, rootId, button, anchor) {
         closeMenu?.(false);
+        const group = selection.size >= 2 && selection.has(entry.Path);
         const menu = createElement('div', 'fmMenu');
         menu.setAttribute('role', 'menu');
-        menu.setAttribute('aria-label', `Actions for ${entry.Name}`);
+        menu.setAttribute('aria-label', `Actions for ${group ? `${selection.size} selected items` : entry.Name}`);
 
         const onOutside = (event) => {
             if (!menu.contains(event.target) && !button.contains(event.target)) {
@@ -1461,7 +1769,7 @@ export default function (view) {
         const locationAction = results
             ? [['Open location', () => openFolder(rootId, parentPath(entry.Path), { focusKey: entry.Path })]]
             : [];
-        const items = [
+        const entryActions = [
             ...openAction,
             ...locationAction,
             ['Rename', () => renameEntry(entry, rootId, button)],
@@ -1469,7 +1777,13 @@ export default function (view) {
             ['Copy', () => transferEntry(entry, rootId, button, false)],
             ...archiveActions,
             ['Delete', () => deleteEntry(entry, rootId, button)]
-        ].map(([text, action]) => {
+        ];
+        const groupActions = [
+            [`Move ${selection.size} items`, () => transferSelection(true)],
+            [`Copy ${selection.size} items`, () => transferSelection(false)],
+            [`Delete ${selection.size} items`, deleteSelection]
+        ];
+        const items = (group ? groupActions : entryActions).map(([text, action]) => {
             const item = createPlainButton(text, () => {
                 close(true);
                 action();
@@ -1583,11 +1897,19 @@ export default function (view) {
         return [linkIcon, createElement('span', 'fmHidden', '(symbolic link)')];
     }
 
+    function createSelectBox(entry) {
+        const box = createElement('input', 'fmSelect');
+        box.type = 'checkbox';
+        box.setAttribute('aria-label', `Select ${entry.Name}`);
+        return box;
+    }
+
     function createRow(entry) {
         const row = createElement('tr');
         row.dataset.key = entry.Path;
+        row.draggable = canDrag;
         const modified = new Date(entry.Modified).toLocaleString();
-        row.append(createCell(createNameContent(entry)));
+        row.append(createCell(createSelectBox(entry), 'fmSelectCell'), createCell(createNameContent(entry)));
         if (results) {
             row.append(createCell(parentPath(entry.Path) || '/', 'fmLocationCell'));
         }
@@ -1715,6 +2037,7 @@ export default function (view) {
         const rootId = listing.RootId;
         const tile = createElement('li', 'fmTile');
         tile.dataset.key = entry.Path;
+        tile.draggable = canDrag;
 
         const main = createPlainButton('', () => {
             if (entry.IsDirectory) {
@@ -1737,7 +2060,7 @@ export default function (view) {
         }
 
         const moreButton = createMoreButton(entry, rootId);
-        tile.append(main, moreButton);
+        tile.append(createSelectBox(entry), main, moreButton);
         addContextMenu(tile, entry, rootId, moreButton);
         return tile;
     }
@@ -1786,6 +2109,9 @@ export default function (view) {
 
         showEntryList(entries.length > 0);
         markCurrent();
+        const shown = new Set(entries.map((entry) => entry.Path));
+        [...selection].filter((path) => !shown.has(path)).forEach((path) => selection.delete(path));
+        renderSelection();
         renderDetails();
     }
 
@@ -1881,7 +2207,22 @@ export default function (view) {
         ];
     }
 
-    // Describes the current entry, or the listed folder when there is none.
+    function createSelectionDetails() {
+        const size = filesSize(selectedEntries());
+        const actions = createElement('div', 'fmDetailsActions');
+        actions.append(
+            createDetailsButton('move', 'Move', () => transferSelection(true)),
+            createDetailsButton('copy', 'Copy', () => transferSelection(false)),
+            createDetailsButton('delete', 'Delete', deleteSelection));
+        return [
+            createElement('h3', 'fmDetailsName', `${selection.size} items selected`),
+            ...(size ? [createElement('p', '', size)] : []),
+            actions
+        ];
+    }
+
+    // Describes the selection of several entries, else the current entry,
+    // or the listed folder when there is none.
     function renderDetails() {
         const focused = details.contains(document.activeElement) ? document.activeElement.dataset.action : undefined;
         details.querySelectorAll('.fmThumb').forEach((box) => thumbnailObserver?.unobserve(box));
@@ -1892,7 +2233,12 @@ export default function (view) {
         }
 
         const entry = shownEntries().find((candidate) => candidate.Path === currentKey);
-        details.replaceChildren(...(entry ? createEntryDetails(entry) : createFolderDetails()));
+        if (selection.size >= 2) {
+            details.replaceChildren(...createSelectionDetails());
+        } else {
+            details.replaceChildren(...(entry ? createEntryDetails(entry) : createFolderDetails()));
+        }
+
         if (focused) {
             details.querySelector(`[data-action="${focused}"]`)?.focus();
         }
@@ -1962,6 +2308,7 @@ export default function (view) {
         const nodes = names.flatMap((name, index) => {
             const path = segments.slice(0, index).join('/');
             const crumb = createPlainButton(name, () => openFolder(listing.RootId, path));
+            crumb.dataset.path = path;
             if (index === names.length - 1) {
                 crumb.setAttribute('aria-current', 'location');
             }
@@ -2011,6 +2358,10 @@ export default function (view) {
                 currentKey = focusKey;
             } else if (!samePlace) {
                 currentKey = null;
+            }
+
+            if (results || listing?.RootId !== result.RootId || listing?.Path !== result.Path) {
+                resetSelection();
             }
 
             listing = result;
@@ -2067,6 +2418,10 @@ export default function (view) {
             }
 
             renderKeepingFocus(entryList(), () => {
+                if (results?.RootId !== result.RootId || results?.Path !== result.Path || results?.Query !== result.Query) {
+                    resetSelection();
+                }
+
                 results = result;
                 currentKey = focusKey ?? currentKey;
                 updateToolbar();
@@ -2089,6 +2444,7 @@ export default function (view) {
         }
 
         results = null;
+        resetSelection();
         renderSearchState();
         if (listing) {
             renderRows();
@@ -2168,6 +2524,8 @@ export default function (view) {
     function setTrashMode(enabled) {
         closeMenu?.();
         trashMode = enabled;
+        resetSelection();
+        renderSelection();
         leaveSearch();
         stopThumbnails();
         showEntryList(false);
@@ -2194,6 +2552,8 @@ export default function (view) {
         body.replaceChildren();
         grid.replaceChildren();
         showEntryList(false);
+        resetSelection();
+        renderSelection();
         renderDetails();
         spaceRequestId++;
         spaceKey = null;
@@ -2270,14 +2630,291 @@ export default function (view) {
         }
     }
 
-    function acceptsDrop(event) {
-        return !trashMode && listing !== null && event.dataTransfer.types.includes('Files');
+    // Pointer selection
+
+    // Runs before the listeners of the controls, so a modified click activates nothing.
+    function selectByClick(event) {
+        const item = event.target.closest('[data-key]');
+        if (!item) {
+            return;
+        }
+
+        const key = item.dataset.key;
+        if (event.target.matches('.fmSelect')) {
+            if (event.shiftKey) {
+                selectRange(key);
+            } else {
+                toggleSelected(key, event.target.checked);
+            }
+
+            return;
+        }
+
+        const button = event.target.closest('button');
+        // A tile is its main button, so that one does not count as a button of the tile.
+        if (!(event.ctrlKey || event.metaKey || event.shiftKey) || (button && !button.classList.contains('fmTileMain'))) {
+            return;
+        }
+
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.shiftKey) {
+            selectRange(key);
+        } else {
+            toggleSelected(key, !selection.has(key));
+        }
+
+        setCurrent(event);
+        // The shortcuts need the focus in the listing.
+        if (!item.contains(document.activeElement)) {
+            primaryControl(item).focus({ preventScroll: true });
+        }
     }
 
-    function highlightDrop(event) {
-        if (acceptsDrop(event)) {
+    // Keyboard shortcuts
+
+    function neighbourIndex(key, items, index) {
+        const isGrid = viewMode === 'grid';
+        const columns = isGrid ? items.filter((item) => item.offsetTop === items[0].offsetTop).length : 1;
+        const last = items.length - 1;
+        const lastRowStart = last - (last % columns);
+        const targets = {
+            ArrowUp: index >= columns ? index - columns : index,
+            ArrowDown: index < lastRowStart ? Math.min(index + columns, last) : index,
+            Home: 0,
+            End: last
+        };
+        if (isGrid) {
+            targets.ArrowLeft = Math.max(index - 1, 0);
+            targets.ArrowRight = Math.min(index + 1, last);
+        }
+
+        return targets[key] ?? null;
+    }
+
+    function moveFocus(event, item) {
+        const items = Array.from(item.parentElement.children);
+        const index = neighbourIndex(event.key, items, items.indexOf(item));
+        if (index === null) {
+            return false;
+        }
+
+        const next = items[index];
+        if (event.shiftKey) {
+            // A range starts over when the focus has left the end of the last one.
+            if (rangeEnd !== item.dataset.key) {
+                setAnchor(item.dataset.key);
+            }
+
+            selectRange(next.dataset.key);
+        }
+
+        (event.target.matches('.fmSelect') ? next.querySelector('.fmSelect') : primaryControl(next)).focus();
+        return true;
+    }
+
+    function deleteByKey(entry, control) {
+        if (selection.size >= 2) {
+            deleteSelection();
+        } else {
+            const selected = selectedEntries()[0] ?? entry;
+            deleteEntry(selected, listing.RootId, control);
+        }
+    }
+
+    function runShortcut(event) {
+        const item = event.target.closest('[data-key]');
+        if (!item || closeMenu) {
+            return;
+        }
+
+        const key = item.dataset.key;
+        const entry = shownEntries().find((candidate) => candidate.Path === key);
+        const command = event.ctrlKey || event.metaKey;
+        const modified = command || event.altKey || event.shiftKey;
+        if (command && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') {
+            selectEverything();
+        } else if (command && !event.altKey && event.key === ' ') {
+            spaceToggled = true;
+            toggleSelected(key, !selection.has(key));
+        } else if (command || event.altKey) {
+            return;
+        } else if (!modified && event.key === 'Escape' && selection.size > 0) {
+            clearSelection();
+        } else if (!modified && event.key === 'Delete') {
+            deleteByKey(entry, primaryControl(item));
+        } else if (!modified && event.key === 'F2') {
+            renameEntry(entry, listing.RootId, primaryControl(item));
+        } else if (!moveFocus(event, item)) {
+            return;
+        }
+
+        event.preventDefault();
+        // Keeps the shortcuts of jellyfin-web from acting on the same key.
+        event.stopPropagation();
+    }
+
+    // Drag and drop
+
+    function startDrag(event) {
+        const item = event.target.closest?.('[data-key]');
+        if (!item) {
+            return;
+        }
+
+        const key = item.dataset.key;
+        const entries = selection.has(key)
+            ? selectedEntries()
+            : shownEntries().filter((entry) => entry.Path === key);
+        dragState = { rootId: listing.RootId, entries: outermostEntries(entries) };
+        event.dataTransfer.setData(DRAG_TYPE, String(entries.length));
+        // Both, or the browser would refuse a drop that copies.
+        event.dataTransfer.effectAllowed = 'copyMove';
+    }
+
+    function highlight(element) {
+        dropElement?.classList.remove('fmDropTarget', 'fmDropActive');
+        dropElement = element ?? null;
+        dropElement?.classList.add(dropElement === dropZone ? 'fmDropActive' : 'fmDropTarget');
+    }
+
+    function endDrag() {
+        dragState = null;
+        highlight(null);
+    }
+
+    // The folder row or tile under the pointer, unless it is a link.
+    function folderUnder(node) {
+        const item = node.closest('[data-key]');
+        if (!item || !entryList().contains(item)) {
+            return null;
+        }
+
+        const entry = shownEntries().find((candidate) => candidate.Path === item.dataset.key);
+        return entry?.IsDirectory && !entry.IsLink ? { element: item, path: entry.Path } : null;
+    }
+
+    // Where dragged entries would go: a folder of the list, the breadcrumbs or the Up button.
+    function entryDropTarget(node) {
+        if (!dragState) {
+            return null;
+        }
+
+        let target = folderUnder(node);
+        const crumb = node.closest('.fmBreadcrumb button');
+        if (crumb) {
+            target = { element: crumb, path: crumb.dataset.path };
+        } else if (!results && listing.Path && upButton.contains(node)) {
+            target = { element: upButton, path: parentPath(listing.Path) };
+        }
+
+        // Not into a dragged folder, nor where every dragged entry already is.
+        const { entries } = dragState;
+        const useful = target && !isWithinFolders(target.path, entries)
+            && entries.some((entry) => parentPath(entry.Path) !== target.path);
+        return useful ? target : null;
+    }
+
+    function fileDropTarget(node) {
+        if (results || !dropZone.contains(node)) {
+            return null;
+        }
+
+        return folderUnder(node) ?? { element: dropZone, path: listing.Path };
+    }
+
+    // internal tells dragged entries apart from files; null means the drag is neither.
+    function inspectDrag(event) {
+        const types = event.dataTransfer.types;
+        const internal = types.includes(DRAG_TYPE);
+        if (!internal && !types.includes('Files')) {
+            return null;
+        }
+
+        const node = event.target instanceof Element ? event.target : event.target.parentElement;
+        let target = null;
+        if (!trashMode && listing) {
+            target = internal ? entryDropTarget(node) : fileDropTarget(node);
+        }
+
+        return { internal, target };
+    }
+
+    function copiesOnDrop(event) {
+        return isMac ? event.altKey : event.ctrlKey;
+    }
+
+    function dragOver(event) {
+        const drag = inspectDrag(event);
+        if (!drag) {
+            return;
+        }
+
+        highlight(drag.target?.element);
+        if (drag.target) {
             event.preventDefault();
-            dropZone.classList.add('fmDropActive');
+            event.dataTransfer.dropEffect = !drag.internal || copiesOnDrop(event) ? 'copy' : 'move';
+        } else if (!drag.internal) {
+            // Refuses the files, which the browser would otherwise open in place of the page.
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'none';
+        }
+    }
+
+    async function dropEntries({ rootId, entries }, path, copy) {
+        if (isBusy()) {
+            return;
+        }
+
+        const destination = { rootId: listing.RootId, path };
+        const action = copy ? 'Copy' : 'Move';
+        if (entries.length > 1) {
+            const confirmed = await confirmAction(
+                view,
+                `${action} items`,
+                `${action} ${entries.length} items to "${locationLabel(roots, destination.rootId, path)}"?`,
+                action);
+            if (!confirmed) {
+                return;
+            }
+        }
+
+        await transferEntries(entries, rootId, destination, !copy);
+    }
+
+    function dropFiles(dataTransfer, path) {
+        const items = Array.from(dataTransfer.items).filter((item) => item.kind === 'file');
+        const isFolder = (item) => Boolean(item.webkitGetAsEntry?.()?.isDirectory);
+        const folders = items.filter(isFolder);
+        const files = items.filter((item) => !isFolder(item)).map((item) => item.getAsFile()).filter(Boolean);
+        uploadFiles(files, path);
+        // After the upload has started, which clears the notice.
+        if (folders.length > 0) {
+            showNotice('Folders cannot be uploaded yet.');
+        }
+    }
+
+    function drop(event) {
+        const drag = inspectDrag(event);
+        highlight(null);
+        if (!drag) {
+            return;
+        }
+
+        if (!drag.internal || drag.target) {
+            event.preventDefault();
+        }
+
+        if (!drag.target) {
+            return;
+        }
+
+        if (drag.internal) {
+            const dragged = dragState;
+            dragState = null;
+            dropEntries(dragged, drag.target.path, copiesOnDrop(event));
+        } else {
+            dropFiles(event.dataTransfer, drag.target.path);
         }
     }
 
@@ -2341,6 +2978,36 @@ export default function (view) {
         // Not every browser focuses what is clicked, and not all of a row takes the focus.
         list.addEventListener('click', setCurrent);
         list.addEventListener('contextmenu', setCurrent);
+        list.addEventListener('click', selectByClick, true);
+        // A range selection must not select the text in between.
+        list.addEventListener('mousedown', (event) => {
+            if (event.shiftKey) {
+                event.preventDefault();
+            }
+        });
+        list.addEventListener('keydown', runShortcut);
+        list.addEventListener('keyup', (event) => {
+            if (event.key === ' ' && spaceToggled) {
+                spaceToggled = false;
+                event.preventDefault();
+            }
+        });
+        list.addEventListener('dragstart', startDrag);
+        list.addEventListener('dragend', endDrag);
+    });
+    selectAll.addEventListener('change', () => {
+        if (selectAll.checked) {
+            selectEverything();
+        } else {
+            clearSelection();
+        }
+    });
+    view.querySelector('.fmSelectionMove').addEventListener('click', () => transferSelection(true));
+    view.querySelector('.fmSelectionCopy').addEventListener('click', () => transferSelection(false));
+    view.querySelector('.fmSelectionDelete').addEventListener('click', deleteSelection);
+    view.querySelector('.fmSelectionClear').addEventListener('click', () => {
+        clearSelection();
+        focusListing();
     });
     newFolderButton.addEventListener('click', createFolder);
     uploadButton.addEventListener('click', () => fileInput.click());
@@ -2368,26 +3035,14 @@ export default function (view) {
     emptyTrashButton.addEventListener('click', emptyTrash);
     view.querySelector('.fmSettings').addEventListener('click', () => Dashboard.navigate(SETTINGS_PAGE));
 
-    dropZone.addEventListener('dragenter', highlightDrop);
-    dropZone.addEventListener('dragover', highlightDrop);
-    dropZone.addEventListener('dragleave', (event) => {
-        if (!dropZone.contains(event.relatedTarget)) {
-            dropZone.classList.remove('fmDropActive');
+    view.addEventListener('dragenter', dragOver);
+    view.addEventListener('dragover', dragOver);
+    view.addEventListener('dragleave', (event) => {
+        if (!view.contains(event.relatedTarget)) {
+            highlight(null);
         }
     });
-    dropZone.addEventListener('drop', (event) => {
-        dropZone.classList.remove('fmDropActive');
-        if (!acceptsDrop(event)) {
-            return;
-        }
-
-        event.preventDefault();
-        const files = Array.from(event.dataTransfer.items)
-            .filter((item) => item.kind === 'file' && !item.webkitGetAsEntry?.()?.isDirectory)
-            .map((item) => item.getAsFile())
-            .filter(Boolean);
-        uploadFiles(files);
-    });
+    view.addEventListener('drop', drop);
 
     sortHeaders.forEach((header) => {
         header.querySelector('button').addEventListener('click', () => {
@@ -2399,6 +3054,7 @@ export default function (view) {
     view.addEventListener('viewshow', reload);
     view.addEventListener('viewbeforehide', () => {
         closeMenu?.();
+        endDrag();
         stopThumbnails();
         view.querySelectorAll('dialog').forEach((dialog) => dialog.close());
     });
