@@ -35,6 +35,9 @@ jobs:
       - name: Test
         run: dotnet test -c Release --no-build
 
+      - name: Check the translations
+        run: python3 build/check_strings.py
+
       - name: Package the plugin (dry run)
         shell: bash
         env:

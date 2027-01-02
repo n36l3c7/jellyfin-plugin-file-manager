@@ -25,6 +25,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<SearchService>();
         serviceCollection.AddSingleton<ArchiveDownloadService>();
         serviceCollection.AddSingleton<ArchiveExtractionService>();
+        serviceCollection.AddSingleton<ThumbnailCache>();
+        serviceCollection.AddSingleton<ThumbnailService>();
+        serviceCollection.AddSingleton<OperationStore>();
         serviceCollection.AddSingleton<ILibraryScanScheduler, LibraryScanScheduler>();
         serviceCollection.AddSingleton(_ => new DownloadTicketStore(TimeProvider.System));
     }

@@ -17,6 +17,7 @@
           <li><a href="usage.html">Usage</a></li>
           <li><a href="configuration.html">Configuration</a></li>
           <li><a href="api.html">API</a></li>
+          <li><a href="translating.html">Translating</a></li>
           <li><a href="changelog.html" aria-current="page">Changelog</a></li>
         </ul>
       </nav>
@@ -30,6 +31,20 @@
 
     <h2>Unreleased</h2>
     <p>No unreleased changes.</p>
+
+    <h2>0.9.0 - 2027-01-02</h2>
+    <h3>Added</h3>
+    <ul>
+      <li>An Italian translation of the pages, and a translation system open to more languages.</li>
+      <li>Upload of whole folders, with a button and by drag and drop.</li>
+      <li>Thumbnails scaled by the server (<code>GET /FileManager/Thumbnails</code>).</li>
+      <li>Progress and cancel for long copy, move and extract operations (<code>operationId</code>, <code>GET</code> and <code>DELETE /FileManager/Operations/{id}</code>).</li>
+    </ul>
+    <h3>Changed</h3>
+    <ul>
+      <li>The grid and the details panel no longer load original images for thumbnails.</li>
+      <li>The page uses the full width of the window.</li>
+    </ul>
 
     <h2>0.8.0 - 2027-01-02</h2>
     <h3>Added</h3>
@@ -151,7 +166,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.8.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.9.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

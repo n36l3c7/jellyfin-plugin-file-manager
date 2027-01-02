@@ -1,3 +1,5 @@
+import { describeServerError, getLocale, loadStrings, localizeDocument, t, tn } from './configurationpage?name=filemanageri18n';
+
 const PLUGIN_ID = 'a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5';
 const STORAGE_KEY = 'fileManager.location';
 const VIEW_MODE_KEY = 'fileManager.viewMode';
@@ -11,12 +13,20 @@ const DETAILS_MIN_WIDTH = 900;
 const MENU_MARGIN = 8;
 const SIDECAR_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
 const MAX_THUMBNAIL_REQUESTS = 4;
-const MAX_CACHED_THUMBNAILS = 500;
+const MAX_CACHED_THUMBNAILS = 300;
+const TILE_THUMBNAIL_SIZE = 320;
+const LARGE_THUMBNAIL_SIZE = 640;
+const MAX_UPLOAD_FILES = 5000;
+// A request that takes longer than this gets a progress panel.
+const OPERATION_PANEL_DELAY = 1500;
+const OPERATION_POLL_INTERVAL = 1000;
+// A cancellation can arrive before the server has registered the operation.
+const CANCEL_RETRY_INTERVAL = 500;
+const CANCEL_RETRY_LIMIT = 10000;
 const SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 const SETTINGS_PAGE = 'configurationpage?name=filemanagerconfig';
 const INVALID_NAME_CHARACTERS = /[/\\]/;
 const ARCHIVE_NAME = /\.(zip|7z|rar|tar|gz|tgz|bz2|xz)$/i;
-const KIND_LABELS = { image: 'Image', video: 'Video', audio: 'Audio', text: 'Text' };
 
 const FILE_KINDS = {
     image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'],
@@ -54,7 +64,11 @@ function formatSize(bytes) {
     }
 
     const digits = unit === 0 ? 0 : 1;
-    return `${value.toLocaleString(undefined, { maximumFractionDigits: digits })} ${SIZE_UNITS[unit]}`;
+    return `${value.toLocaleString(getLocale(), { maximumFractionDigits: digits })} ${SIZE_UNITS[unit]}`;
+}
+
+function formatDate(value) {
+    return new Date(value).toLocaleString(getLocale());
 }
 
 // The kind of preview or editor a file opens in, or null.
@@ -70,14 +84,11 @@ function fileKind(entry) {
 
 function kindLabel(entry) {
     if (entry.IsDirectory) {
-        return 'Folder';
+        return t('kind.folder');
     }
 
-    return KIND_LABELS[fileKind(entry)] ?? (ARCHIVE_NAME.test(entry.Name) ? 'Archive' : 'File');
-}
-
-function countLabel(count, noun) {
-    return `${count} ${noun}${count === 1 ? '' : 's'}`;
+    const kind = fileKind(entry) ?? (ARCHIVE_NAME.test(entry.Name) ? 'archive' : 'file');
+    return t(`kind.${kind}`);
 }
 
 // The image shown for a video: one named after it, else the artwork of its folder.
@@ -100,6 +111,27 @@ function findSidecar(video, files) {
 
 function parentPath(path) {
     return path.split('/').slice(0, -1).join('/');
+}
+
+function baseName(path) {
+    return path.slice(path.lastIndexOf('/') + 1);
+}
+
+function joinPath(folder, name) {
+    return folder && name ? `${folder}/${name}` : folder || name;
+}
+
+// crypto.randomUUID only exists in secure contexts, and servers are often reached over plain HTTP.
+function createId() {
+    if (typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 // Whether the path is one of the folders among the entries, or lies inside one.
@@ -179,10 +211,10 @@ function getJson(route, query) {
     return ApiClient.fetch({ url: ApiClient.getUrl(route, query), type: 'GET', dataType: 'json' });
 }
 
-function postJson(route, body) {
+function postJson(route, body, query) {
     return ApiClient.ajax({
         type: 'POST',
-        url: ApiClient.getUrl(route),
+        url: ApiClient.getUrl(route, query),
         data: JSON.stringify(body),
         contentType: 'application/json',
         dataType: 'json'
@@ -195,6 +227,21 @@ function sendDelete(route, query) {
 
 function fetchListing(rootId, path) {
     return getJson('FileManager/Items', path ? { rootId, path } : { rootId });
+}
+
+function authorization() {
+    return `MediaBrowser Token="${ApiClient.accessToken()}"`;
+}
+
+async function requestThumbnail(rootId, path, size) {
+    const response = await fetch(ApiClient.getUrl('FileManager/Thumbnails', { rootId, path, size }), {
+        headers: { Authorization: authorization() }
+    });
+    if (!response.ok) {
+        throw new Error(`The server returned status ${response.status}.`);
+    }
+
+    return response.blob();
 }
 
 function trashRoute(id) {
@@ -218,7 +265,7 @@ function sendFile(request, { rootId, path }, file, keepBoth, onProgress) {
 
     return new Promise((resolve, reject) => {
         request.open('POST', ApiClient.getUrl('FileManager/Uploads', query));
-        request.setRequestHeader('Authorization', `MediaBrowser Token="${ApiClient.accessToken()}"`);
+        request.setRequestHeader('Authorization', authorization());
         request.setRequestHeader('Content-Type', 'application/octet-stream');
         request.upload.onprogress = (event) => {
             if (event.lengthComputable) {
@@ -233,8 +280,8 @@ function sendFile(request, { rootId, path }, file, keepBoth, onProgress) {
                 reject({ status: request.status, json: async () => JSON.parse(request.responseText) });
             }
         };
-        request.onerror = () => reject(new Error('The upload was interrupted.'));
-        request.onabort = () => reject(new Error('The upload was cancelled.'));
+        request.onerror = () => reject(new Error(t('upload.interrupted')));
+        request.onabort = () => reject(new Error(t('upload.cancelled')));
         request.send(file);
     });
 }
@@ -243,7 +290,7 @@ function sendFile(request, { rootId, path }, file, keepBoth, onProgress) {
 // A response body can be read only once, so callers pass the returned Error on.
 async function toProblem(error) {
     if (!error || typeof error.json !== 'function') {
-        return error && error.message ? error : new Error('Unable to reach the server.');
+        return error && error.message ? error : new Error(t('error.unreachable'));
     }
 
     let body = null;
@@ -254,9 +301,9 @@ async function toProblem(error) {
     }
 
     const fallback = error.status === 413
-        ? 'The file is larger than the server accepts.'
-        : `The server returned status ${error.status}.`;
-    const problem = new Error(body?.detail || body?.title || fallback);
+        ? t('error.uploadTooLarge')
+        : t('error.status', { status: error.status });
+    const problem = new Error(describeServerError(body?.title, body?.detail) || body?.title || fallback);
     problem.code = body?.title;
     return problem;
 }
@@ -357,7 +404,7 @@ let dialogCount = 0;
 // Resolves to the value returned by submit() when the primary button is used, or to null.
 // beforeClose() may keep the dialog open when the user dismisses it; onClose() always runs.
 function openDialog(host, {
-    title, content, confirmLabel, cancelLabel = 'Cancel', submit, onOpen,
+    title, content, confirmLabel, cancelLabel = t('common.cancel'), submit, onOpen,
     className, extraActions = [], beforeClose, onClose, dismissOnBackdrop = false
 }) {
     // A dialog inside a hidden page would never be shown, nor answered.
@@ -469,9 +516,9 @@ async function confirmAction(host, title, message, confirmLabel) {
 
 async function askKeepBoth(host, message, declineLabel) {
     const result = await openDialog(host, {
-        title: 'Name already in use',
+        title: t('conflict.title'),
         content: [createElement('p', 'fmDialogText', message)],
-        confirmLabel: 'Keep both',
+        confirmLabel: t('conflict.keepBoth'),
         cancelLabel: declineLabel,
         submit: () => true
     });
@@ -487,7 +534,7 @@ async function withKeepBoth(host, name, declineLabel, send) {
             throw problem;
         }
 
-        const message = `An item named "${name}" already exists here.`;
+        const message = t('conflict.one', { name });
         return await askKeepBoth(host, message, declineLabel) ? send(true) : null;
     }
 }
@@ -499,7 +546,7 @@ function promptName(host, { title, confirmLabel, initial = '', selectionLength =
     input.type = 'text';
     input.value = initial;
     input.autocomplete = 'off';
-    label.append(createElement('span', '', 'Name'), input);
+    label.append(createElement('span', '', t('common.name')), input);
     const message = createElement('p', 'fmDialogError');
     message.id = 'fmNameError';
     message.setAttribute('role', 'alert');
@@ -517,9 +564,9 @@ function promptName(host, { title, confirmLabel, initial = '', selectionLength =
             const name = input.value;
             let problem = '';
             if (!name.trim()) {
-                problem = 'Enter a name.';
+                problem = t('name.required');
             } else if (INVALID_NAME_CHARACTERS.test(name)) {
-                problem = 'A name cannot contain / or \\.';
+                problem = t('name.invalid');
             }
 
             if (problem) {
@@ -543,16 +590,16 @@ function confirmDelete(host, question) {
     const checkbox = createElement('input');
     checkbox.type = 'checkbox';
     const label = createElement('label', 'fmCheck');
-    label.append(checkbox, createElement('span', '', 'Delete permanently instead (cannot be undone)'));
+    label.append(checkbox, createElement('span', '', t('delete.permanentlyInstead')));
 
     return openDialog(host, {
-        title: 'Delete',
+        title: t('common.delete'),
         content: [createElement('p', 'fmDialogText', question), label],
-        confirmLabel: 'Move to trash',
+        confirmLabel: t('delete.toTrash'),
         submit: () => ({ permanent: checkbox.checked }),
         onOpen: ({ confirm }) => {
             checkbox.addEventListener('change', () => {
-                confirm.querySelector('span').textContent = checkbox.checked ? 'Delete permanently' : 'Move to trash';
+                confirm.querySelector('span').textContent = checkbox.checked ? t('delete.permanently') : t('delete.toTrash');
             });
         }
     });
@@ -561,12 +608,12 @@ function confirmDelete(host, question) {
 // The folder as shown to the user, starting with the name of its root.
 function locationLabel(roots, rootId, path) {
     const root = roots.find((candidate) => candidate.Id === rootId);
-    return [root ? root.Name : 'Folder', ...path.split('/').filter(Boolean)].join(' / ');
+    return [root ? root.Name : t('common.folder'), ...path.split('/').filter(Boolean)].join(' / ');
 }
 
 // Resolves to { rootId, path } or to null. The picker starts at startPath; unchangedPath is the
 // folder of that root where the action would do nothing, and check() may refuse a destination.
-function pickDestination(host, { roots, rootId, startPath, unchangedPath = null, title, action, check }) {
+function pickDestination(host, { roots, rootId, startPath, unchangedPath = null, title, confirmLabel, check }) {
     const label = createElement('label', 'fmField');
     const select = createElement('select');
     select.append(...roots.filter((root) => root.Available).map((root) => {
@@ -575,15 +622,15 @@ function pickDestination(host, { roots, rootId, startPath, unchangedPath = null,
         return option;
     }));
     select.value = rootId;
-    label.append(createElement('span', '', 'Folder'), select);
+    label.append(createElement('span', '', t('common.folder')), select);
 
-    const up = createRaisedButton('Up', false);
+    const up = createRaisedButton(t('common.up'), false);
     const location = createElement('p', 'fmPickerLocation');
     location.setAttribute('aria-live', 'polite');
     const bar = createElement('div', 'fmPickerBar');
     bar.append(up, location);
     const list = createElement('ul', 'fmPickerList');
-    list.setAttribute('aria-label', 'Subfolders');
+    list.setAttribute('aria-label', t('picker.subfolders'));
     const message = createElement('p', 'fmDialogError');
     message.setAttribute('role', 'alert');
 
@@ -600,7 +647,7 @@ function pickDestination(host, { roots, rootId, startPath, unchangedPath = null,
         up.disabled = !current.path;
         message.textContent = '';
         location.textContent = locationLabel(roots, current.rootId, current.path);
-        list.replaceChildren(createElement('li', 'fmPickerEmpty', 'Loading...'));
+        list.replaceChildren(createElement('li', 'fmPickerEmpty', t('common.loading')));
 
         try {
             const result = await fetchListing(current.rootId, current.path);
@@ -617,7 +664,7 @@ function pickDestination(host, { roots, rootId, startPath, unchangedPath = null,
                 return item;
             }));
             if (folders.length === 0) {
-                list.append(createElement('li', 'fmPickerEmpty', 'No subfolders'));
+                list.append(createElement('li', 'fmPickerEmpty', t('picker.noSubfolders')));
             }
 
             loaded = true;
@@ -644,7 +691,7 @@ function pickDestination(host, { roots, rootId, startPath, unchangedPath = null,
     return openDialog(host, {
         title,
         content: [label, bar, list, message],
-        confirmLabel: `${action} here`,
+        confirmLabel,
         submit: () => {
             const problem = loaded ? check?.(current) : '';
             if (problem) {
@@ -678,8 +725,8 @@ function previewFiles(host, { rootId, items, index, download }) {
     const message = createElement('p', 'fmDialogError');
     message.setAttribute('role', 'alert');
     const navigable = fileKind(items[index]) === 'image';
-    const previous = createRaisedButton('Previous', false);
-    const next = createRaisedButton('Next', false);
+    const previous = createRaisedButton(t('preview.previous'), false);
+    const next = createRaisedButton(t('preview.next'), false);
     let media = null;
     let heading = null;
     let closeButton = null;
@@ -704,7 +751,7 @@ function previewFiles(host, { rootId, items, index, download }) {
 
         releaseMedia(media);
         media = null;
-        stage.replaceChildren(createElement('p', 'fmDialogText', 'Loading...'));
+        stage.replaceChildren(createElement('p', 'fmDialogText', t('common.loading')));
 
         try {
             const { Ticket } = await postJson('FileManager/DownloadTickets', { RootId: rootId, Path: entry.Path, Inline: true });
@@ -722,8 +769,7 @@ function previewFiles(host, { rootId, items, index, download }) {
             element.addEventListener('error', () => {
                 // A released element is no longer on the page.
                 if (element.isConnected) {
-                    stage.replaceChildren(createElement(
-                        'p', 'fmDialogText', 'This browser cannot play this file. Download it instead.'));
+                    stage.replaceChildren(createElement('p', 'fmDialogText', t('preview.unplayable')));
                 }
             });
             element.src = ApiClient.getUrl(`FileManager/Downloads/${encodeURIComponent(Ticket)}`);
@@ -753,8 +799,8 @@ function previewFiles(host, { rootId, items, index, download }) {
     return openDialog(host, {
         title: items[index].Name,
         content: [stage, message],
-        confirmLabel: 'Download',
-        cancelLabel: 'Close',
+        confirmLabel: t('common.download'),
+        cancelLabel: t('common.close'),
         className: 'fmDialogWide',
         extraActions: navigable ? [previous, next] : [],
         dismissOnBackdrop: true,
@@ -797,12 +843,12 @@ function editText(host, { rootId, entry, file, onSaved }) {
     textarea.rows = 22;
     textarea.spellcheck = false;
     textarea.wrap = 'off';
-    label.append(createElement('span', '', 'File content'), textarea);
+    label.append(createElement('span', '', t('editor.content')), textarea);
     const state = createElement('p', 'fmEditorStatus');
     state.setAttribute('role', 'status');
     const message = createElement('p', 'fmDialogError');
     message.setAttribute('role', 'alert');
-    const reloadButton = createRaisedButton('Reload', false);
+    const reloadButton = createRaisedButton(t('editor.reload'), false);
 
     let expectedModified;
     let size;
@@ -814,7 +860,7 @@ function editText(host, { rootId, entry, file, onSaved }) {
     const isDirty = () => textarea.value !== savedText;
 
     function update() {
-        state.textContent = isDirty() ? `${formatSize(size)} - Unsaved changes` : formatSize(size);
+        state.textContent = isDirty() ? t('editor.unsavedStatus', { size: formatSize(size) }) : formatSize(size);
         const disabled = saving || !isDirty();
         // A disabled button loses the focus, and Escape would then bypass the dialog's handlers.
         if (disabled && document.activeElement === saveButton) {
@@ -838,7 +884,7 @@ function editText(host, { rootId, entry, file, onSaved }) {
     }
 
     async function confirmDiscard() {
-        return !isDirty() || confirmAction(host, 'Unsaved changes', 'Discard unsaved changes?', 'Discard');
+        return !isDirty() || confirmAction(host, t('editor.unsavedTitle'), t('editor.discardQuestion'), t('editor.discard'));
     }
 
     async function save() {
@@ -871,9 +917,7 @@ function editText(host, { rootId, entry, file, onSaved }) {
         } catch (error) {
             const problem = await toProblem(error);
             const conflict = problem.code === 'Modified';
-            message.textContent = conflict
-                ? 'The file was changed on the server after you opened it.'
-                : problem.message;
+            message.textContent = conflict ? t('editor.conflict') : problem.message;
             reloadButton.hidden = !conflict;
         } finally {
             saving = false;
@@ -898,8 +942,8 @@ function editText(host, { rootId, entry, file, onSaved }) {
     return openDialog(host, {
         title: entry.Name,
         content: [label, state, message, reloadButton],
-        confirmLabel: 'Save',
-        cancelLabel: 'Close',
+        confirmLabel: t('common.save'),
+        cancelLabel: t('common.close'),
         className: 'fmDialogWide',
         dismissOnBackdrop: true,
         beforeClose: confirmDiscard,
@@ -928,6 +972,9 @@ export default function (view) {
     const newFolderButton = view.querySelector('.fmNewFolder');
     const uploadButton = view.querySelector('.fmUploadButton');
     const fileInput = view.querySelector('.fmFileInput');
+    const uploadFolderButton = view.querySelector('.fmUploadFolderButton');
+    const folderInput = view.querySelector('.fmFolderInput');
+    const operationList = view.querySelector('.fmOperations');
     const trashButton = view.querySelector('.fmTrashToggle');
     const emptyTrashButton = view.querySelector('.fmEmptyTrash');
     const breadcrumb = view.querySelector('.fmBreadcrumb');
@@ -983,8 +1030,8 @@ export default function (view) {
     let spaceRequestId = 0;
     // The folder whose free space is on the page.
     let spaceKey = null;
-    // Ticket URLs of thumbnails, pending or resolved, kept for the life of the page.
-    const thumbnailUrls = new Map();
+    // Object URLs of thumbnails, pending or resolved, kept until the page is hidden.
+    const thumbnailCache = new Map();
     // What each thumbnail box of the current grid shows, and the visible ones still to load.
     const thumbnailSources = new WeakMap();
     const thumbnailQueue = [];
@@ -1005,6 +1052,9 @@ export default function (view) {
     // Only the latest request may update the page.
     let requestId = 0;
     let activeUpload = null;
+    // The long requests that are still being followed.
+    const operations = new Set();
+    const canPickFolders = 'webkitdirectory' in folderInput;
     let closeMenu = null;
     // Paths of the selected entries of the folder or search results on the page.
     const selection = new Set();
@@ -1033,6 +1083,7 @@ export default function (view) {
         upButton.hidden = trashMode;
         newFolderButton.hidden = trashMode;
         uploadButton.hidden = trashMode;
+        uploadFolderButton.hidden = trashMode || !canPickFolders;
         breadcrumb.hidden = trashMode;
         emptyTrashButton.hidden = !trashMode;
         searchForm.hidden = trashMode;
@@ -1047,11 +1098,12 @@ export default function (view) {
         upButton.disabled = !listing?.Path;
         newFolderButton.disabled = !listing;
         uploadButton.disabled = !listing || activeUpload !== null;
+        uploadFolderButton.disabled = uploadButton.disabled;
         trashButton.disabled = !target;
         const icon = trashButton.querySelector('.material-icons');
         icon.classList.toggle('delete', !trashMode);
         icon.classList.toggle('arrow_back', trashMode);
-        trashButton.title = trashMode ? 'Back to files' : 'Trash';
+        trashButton.title = trashMode ? t('trash.back') : t('toolbar.trash');
         trashButton.setAttribute('aria-label', trashButton.title);
     }
 
@@ -1065,13 +1117,13 @@ export default function (view) {
         (trashMode ? trashTable : listingView).setAttribute('aria-busy', String(loading));
         emptyTrashButton.disabled = loading || !trashItems?.length;
         if (loading) {
-            status.textContent = 'Loading...';
+            status.textContent = t('common.loading');
         } else if (trashMode) {
-            status.textContent = trashItems?.length === 0 ? 'The trash is empty' : '';
+            status.textContent = trashItems?.length === 0 ? t('status.trashEmpty') : '';
         } else if (results) {
-            status.textContent = results.Entries.length === 0 ? 'No results' : '';
+            status.textContent = results.Entries.length === 0 ? t('status.noResults') : '';
         } else {
-            status.textContent = listing?.Entries.length === 0 ? 'This folder is empty' : '';
+            status.textContent = listing?.Entries.length === 0 ? t('status.folderEmpty') : '';
         }
 
         renderCount();
@@ -1080,11 +1132,11 @@ export default function (view) {
     function renderCount() {
         let text = '';
         if (trashMode) {
-            text = trashItems ? countLabel(trashItems.length, 'item') : '';
+            text = trashItems ? tn('items', trashItems.length) : '';
         } else if (results) {
-            text = countLabel(results.Entries.length, 'result');
+            text = tn('results', results.Entries.length);
         } else if (listing) {
-            text = countLabel(listing.Entries.length, 'item');
+            text = tn('items', listing.Entries.length);
         }
 
         countText.textContent = text;
@@ -1137,7 +1189,14 @@ export default function (view) {
         try {
             outcome = await request();
         } catch (error) {
-            showError(await errorMessage(error));
+            const problem = await toProblem(error);
+            if (problem.code === 'Cancelled') {
+                showNotice(t('operation.cancelled'));
+                // The folder may have changed before the request stopped.
+                outcome = {};
+            } else {
+                showError(problem.message);
+            }
         } finally {
             control.disabled = false;
             if (document.activeElement === document.body && control.isConnected) {
@@ -1147,6 +1206,166 @@ export default function (view) {
 
         if (outcome) {
             await refresh(outcome.focusKey);
+        }
+    }
+
+    // A progress panel for a long request, or for a group of them sent one after another.
+    function createOperation(label, total = 1) {
+        const panel = createElement('div', 'fmUploadPanel fmOperationPanel');
+        const title = createElement('p', 'fmUploadText', label);
+        title.setAttribute('role', 'status');
+        const current = createElement('p', 'fmOperationName');
+        const progress = createElement('progress', 'fmUploadProgress');
+        progress.max = 1;
+        progress.setAttribute('aria-label', label);
+        const detail = createElement('span', 'fmOperationDetail');
+        const cancelButton = createRaisedButton(t('common.cancel'), false);
+        panel.append(title, current, progress, detail, cancelButton);
+        panel.hidden = true;
+        operationList.append(panel);
+
+        let operationId = null;
+        let pollTimer = null;
+        // Raised whenever polling stops, so late responses are ignored.
+        let pollGeneration = 0;
+
+        function render(status) {
+            current.textContent = status?.CurrentName ?? '';
+            let value = null;
+            let text = '';
+            if (status && status.BytesTotal !== null) {
+                value = status.BytesTotal > 0 ? status.BytesDone / status.BytesTotal : 0;
+                text = t('operation.progress', { done: formatSize(status.BytesDone), total: formatSize(status.BytesTotal) });
+            } else if (status && status.ItemsTotal !== null) {
+                value = status.ItemsTotal > 0 ? status.ItemsDone / status.ItemsTotal : 0;
+                text = tn('operation.items', status.ItemsTotal, { done: status.ItemsDone.toLocaleString(getLocale()) });
+            } else if (status) {
+                text = status.BytesDone > 0 ? formatSize(status.BytesDone) : tn('items', status.ItemsDone);
+            }
+
+            if (value === null) {
+                progress.removeAttribute('value');
+            } else {
+                progress.value = Math.min(value, 1);
+            }
+
+            detail.textContent = text;
+        }
+
+        function stopPolling() {
+            pollGeneration++;
+            clearTimeout(pollTimer);
+        }
+
+        async function poll(generation) {
+            let status = null;
+            try {
+                status = await getJson(`FileManager/Operations/${operationId}`);
+            } catch (error) {
+                // 404: not started yet, or already over. Anything else ends the polling;
+                // the request itself reports its outcome.
+                if (error?.status !== 404) {
+                    return;
+                }
+            }
+
+            if (generation !== pollGeneration) {
+                return;
+            }
+
+            if (status) {
+                render(status);
+            }
+
+            pollTimer = setTimeout(() => poll(generation), OPERATION_POLL_INTERVAL);
+        }
+
+        function startPolling() {
+            stopPolling();
+            if (operationId) {
+                const generation = pollGeneration;
+                pollTimer = setTimeout(() => poll(generation), OPERATION_POLL_INTERVAL);
+            }
+        }
+
+        const operation = {
+            cancelled: false,
+            pause: stopPolling,
+            resume: startPolling,
+            // send(operationId) makes the request; index is its position in a group.
+            async run(send, index = 0) {
+                title.textContent = total > 1
+                    ? t('operation.group', { label, index: index + 1, total })
+                    : label;
+                render(null);
+                operationId = createId();
+                const showTimer = setTimeout(() => {
+                    panel.hidden = false;
+                }, OPERATION_PANEL_DELAY);
+                startPolling();
+                try {
+                    return await send(operationId);
+                } finally {
+                    clearTimeout(showTimer);
+                    operationId = null;
+                    stopPolling();
+                }
+            },
+            close() {
+                const hadFocus = panel.contains(document.activeElement);
+                stopPolling();
+                panel.remove();
+                operations.delete(operation);
+                if (hadFocus) {
+                    focusListing();
+                }
+            }
+        };
+        // Resolves to false when the request is still running and the server could not be told.
+        async function requestCancel() {
+            const id = operationId;
+            const deadline = Date.now() + CANCEL_RETRY_LIMIT;
+            while (id && operationId === id) {
+                try {
+                    await sendDelete(`FileManager/Operations/${id}`);
+                    return true;
+                } catch (error) {
+                    // 404: the server does not know the operation yet.
+                    if (error?.status !== 404 || Date.now() >= deadline) {
+                        return operationId !== id;
+                    }
+                }
+
+                await new Promise((resolve) => {
+                    setTimeout(resolve, CANCEL_RETRY_INTERVAL);
+                });
+            }
+
+            return true;
+        }
+
+        cancelButton.addEventListener('click', async () => {
+            const text = cancelButton.querySelector('span');
+            operation.cancelled = true;
+            cancelButton.disabled = true;
+            text.textContent = t('operation.cancelling');
+            // The button can then be used again.
+            if (!await requestCancel()) {
+                cancelButton.disabled = false;
+                text.textContent = t('common.cancel');
+            }
+        });
+        operations.add(operation);
+        return operation;
+    }
+
+    // Follows a single long request.
+    async function runOperation(label, send) {
+        const operation = createOperation(label);
+        try {
+            return await operation.run(send);
+        } finally {
+            operation.close();
         }
     }
 
@@ -1238,7 +1457,7 @@ export default function (view) {
 
     async function createFolder() {
         const { RootId, Path } = listing;
-        const name = await promptName(view, { title: 'New folder', confirmLabel: 'Create' });
+        const name = await promptName(view, { title: t('toolbar.newFolder'), confirmLabel: t('common.create') });
         if (name === null) {
             return;
         }
@@ -1252,8 +1471,8 @@ export default function (view) {
     async function renameEntry(entry, rootId, control) {
         const dot = entry.Name.lastIndexOf('.');
         const name = await promptName(view, {
-            title: 'Rename',
-            confirmLabel: 'Rename',
+            title: t('common.rename'),
+            confirmLabel: t('common.rename'),
             initial: entry.Name,
             selectionLength: !entry.IsDirectory && dot > 0 ? dot : entry.Name.length
         });
@@ -1268,35 +1487,35 @@ export default function (view) {
     }
 
     async function transferEntry(entry, rootId, control, move) {
-        const action = move ? 'Move' : 'Copy';
         const startPath = parentPath(entry.Path);
         const destination = await pickDestination(view, {
             roots,
             rootId,
             startPath,
             unchangedPath: move ? startPath : null,
-            title: `${action} "${entry.Name}"`,
-            action
+            title: move ? t('move.title', { name: entry.Name }) : t('copy.title', { name: entry.Name }),
+            confirmLabel: move ? t('move.here') : t('copy.here')
         });
         if (!destination) {
             return;
         }
 
+        const label = move ? t('operation.moving', { name: entry.Name }) : t('operation.copying', { name: entry.Name });
         await perform(control, async () => {
-            const result = await withKeepBoth(view, entry.Name, 'Cancel', (keepBoth) =>
-                postJson(`FileManager/Items/${move ? 'Move' : 'Copy'}`, {
+            const result = await withKeepBoth(view, entry.Name, t('common.cancel'), (keepBoth) =>
+                runOperation(label, (operationId) => postJson(`FileManager/Items/${move ? 'Move' : 'Copy'}`, {
                     RootId: rootId,
                     Path: entry.Path,
                     DestinationRootId: destination.rootId,
                     DestinationPath: destination.path,
                     KeepBoth: keepBoth
-                }));
+                }, { operationId })));
             if (!result) {
                 return null;
             }
 
             if (result.SkippedLinks > 0) {
-                showNotice(`${result.SkippedLinks} symbolic link(s) were skipped.`);
+                showNotice(tn('linksSkipped', result.SkippedLinks));
             }
 
             return {};
@@ -1308,8 +1527,8 @@ export default function (view) {
             roots,
             rootId,
             startPath: parentPath(entry.Path),
-            title: `Extract "${entry.Name}"`,
-            action: 'Extract'
+            title: t('extract.title', { name: entry.Name }),
+            confirmLabel: t('extract.here')
         });
         if (!destination) {
             return;
@@ -1317,17 +1536,18 @@ export default function (view) {
 
         await perform(control, async () => {
             const folderName = entry.Name.slice(0, entry.Name.lastIndexOf('.'));
+            const label = t('operation.extracting', { name: entry.Name });
             let result;
             try {
-                result = await withKeepBoth(view, folderName, 'Cancel', (keepBoth) => {
-                    showNotice(`Extracting ${entry.Name}\u2026`);
-                    return postJson('FileManager/Archives/Extract', {
+                result = await withKeepBoth(view, folderName, t('common.cancel'), (keepBoth) => {
+                    showNotice(label);
+                    return runOperation(label, (operationId) => postJson('FileManager/Archives/Extract', {
                         RootId: rootId,
                         Path: entry.Path,
                         DestinationRootId: destination.rootId,
                         DestinationPath: destination.path,
                         KeepBoth: keepBoth
-                    });
+                    }, { operationId }));
                 });
             } finally {
                 showNotice('');
@@ -1338,7 +1558,7 @@ export default function (view) {
             }
 
             if (result.SkippedLinks > 0) {
-                showNotice(`${result.SkippedLinks} symbolic link(s) were skipped.`);
+                showNotice(tn('linksSkipped', result.SkippedLinks));
             }
 
             return {};
@@ -1348,13 +1568,13 @@ export default function (view) {
     function scanLibraries() {
         return perform(scanButton, async () => {
             await ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('FileManager/LibraryScan') });
-            showNotice('Library scan queued.');
+            showNotice(t('scan.queued'));
             return null;
         });
     }
 
     async function deleteEntry(entry, rootId, control) {
-        const choice = await confirmDelete(view, `Move "${entry.Name}" to the trash?`);
+        const choice = await confirmDelete(view, t('delete.question', { name: entry.Name }));
         if (!choice) {
             return;
         }
@@ -1371,9 +1591,9 @@ export default function (view) {
 
                 const confirmed = await confirmAction(
                     view,
-                    'Trash unavailable',
-                    `${problem.message} Delete "${entry.Name}" permanently? This cannot be undone.`,
-                    'Delete permanently');
+                    t('delete.trashUnavailableTitle'),
+                    `${problem.message} ${t('delete.permanentQuestion', { name: entry.Name })}`,
+                    t('delete.permanently'));
                 if (!confirmed) {
                     return null;
                 }
@@ -1387,7 +1607,7 @@ export default function (view) {
 
     async function restore(item, rootId, control) {
         await perform(control, async () => {
-            const result = await withKeepBoth(view, item.Name, 'Cancel', (keepBoth) =>
+            const result = await withKeepBoth(view, item.Name, t('common.cancel'), (keepBoth) =>
                 restoreItem(rootId, item.Id, keepBoth));
             return result ? {} : null;
         });
@@ -1396,9 +1616,9 @@ export default function (view) {
     async function deleteTrashItem(item, rootId, control) {
         const confirmed = await confirmAction(
             view,
-            'Delete permanently',
-            `Delete "${item.Name}" permanently? This cannot be undone.`,
-            'Delete permanently');
+            t('delete.permanently'),
+            t('delete.permanentQuestion', { name: item.Name }),
+            t('delete.permanently'));
         if (!confirmed) {
             return;
         }
@@ -1413,9 +1633,9 @@ export default function (view) {
         const { rootId } = target;
         const confirmed = await confirmAction(
             view,
-            'Empty trash',
-            'Permanently delete every item in the trash? This cannot be undone.',
-            'Empty trash');
+            t('trash.empty'),
+            t('trash.emptyQuestion'),
+            t('trash.empty'));
         if (!confirmed) {
             return;
         }
@@ -1427,56 +1647,232 @@ export default function (view) {
     }
 
     // folderPath defaults to the listed folder.
-    async function uploadFiles(files, folderPath) {
-        if (!listing || trashMode || files.length === 0) {
+    function uploadFiles(files, folderPath) {
+        if (files.length === 0) {
+            return Promise.resolve();
+        }
+
+        return runUpload(folderPath, async () => ({
+            folders: [],
+            files: files.map((file) => ({ folder: '', file }))
+        }));
+    }
+
+    // The files of a folder picker, with the folders that hold them.
+    function uploadPickedFolder(files) {
+        if (files.length === 0) {
+            return Promise.resolve();
+        }
+
+        return runUpload(undefined, async () => {
+            const folders = new Set();
+            const planned = files.map((file) => {
+                const folder = parentPath(file.webkitRelativePath);
+                const segments = folder.split('/').filter(Boolean);
+                segments.forEach((segment, index) => folders.add(segments.slice(0, index + 1).join('/')));
+                return { folder, file };
+            });
+            return { folders: [...folders], files: planned };
+        });
+    }
+
+    // Walks dropped folders. Returns null when there is too much, or when cancelled.
+    async function readDroppedEntries(upload, entries, looseFiles) {
+        const plan = { folders: [], files: looseFiles.map((file) => ({ folder: '', file })) };
+        const isOver = () => upload.cancelled
+            || plan.files.length > MAX_UPLOAD_FILES || plan.folders.length > MAX_UPLOAD_FILES;
+
+        async function walk(entry, folder) {
+            if (isOver()) {
+                return;
+            }
+
+            const path = joinPath(folder, entry.name);
+            try {
+                if (entry.isFile) {
+                    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+                    plan.files.push({ folder, file });
+                    return;
+                }
+
+                plan.folders.push(path);
+                const reader = entry.createReader();
+                // A reader returns a folder in batches; an empty one ends it.
+                for (;;) {
+                    const children = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+                    if (children.length === 0 || isOver()) {
+                        return;
+                    }
+
+                    for (const child of children) {
+                        await walk(child, path);
+                    }
+                }
+            } catch {
+                upload.failures.push(`${path}: ${t('upload.unreadable')}`);
+            }
+        }
+
+        for (const entry of entries) {
+            await walk(entry, '');
+        }
+
+        return plan;
+    }
+
+    function reportUploadFailures(failures) {
+        if (failures.length === 0) {
             return;
         }
 
-        if (activeUpload) {
-            showNotice('An upload is already in progress.');
-            return;
+        const lines = failures.slice(0, MAX_REPORTED_NAMES);
+        if (failures.length > MAX_REPORTED_NAMES) {
+            lines.push(tn('upload.moreFailures', failures.length - MAX_REPORTED_NAMES));
         }
 
-        const destination = { rootId: listing.RootId, path: folderPath ?? listing.Path };
-        const upload = { cancelled: false, request: null };
-        const failures = [];
-        activeUpload = upload;
-        showError('');
-        showNotice('');
-        uploadPanel.hidden = false;
-        updateToolbar();
+        showError(lines.join('\n'));
+    }
 
-        for (const [index, file] of files.entries()) {
+    // Creates the folders, parents first. Returns the server path of each one that can receive files.
+    async function createUploadFolders(upload, destination, folders) {
+        const targets = new Map([['', destination.path]]);
+        const depth = (path) => path.split('/').length;
+        const ordered = [...folders].sort((a, b) => depth(a) - depth(b));
+        for (const [index, folder] of ordered.entries()) {
             if (upload.cancelled) {
                 break;
             }
 
-            uploadText.textContent = `Uploading ${file.name} (${index + 1} of ${files.length})`;
+            const parent = targets.get(parentPath(folder));
+            // A folder whose parent could not be created has been reported with it.
+            if (parent === undefined) {
+                continue;
+            }
+
+            const name = baseName(folder);
+            uploadText.textContent = t('upload.creatingFolders', { index: index + 1, total: ordered.length });
+            uploadProgress.value = index / ordered.length;
             try {
-                await withKeepBoth(view, file.name, 'Skip', (keepBoth) => {
-                    upload.request = new XMLHttpRequest();
-                    uploadProgress.value = 0;
-                    return sendFile(upload.request, destination, file, keepBoth, (fraction) => {
-                        uploadProgress.value = fraction;
-                    });
+                const created = await postJson('FileManager/Folders', {
+                    RootId: destination.rootId,
+                    Path: parent,
+                    Name: name
                 });
+                targets.set(folder, created.Path);
             } catch (error) {
-                const message = await errorMessage(error);
-                if (!upload.cancelled) {
-                    failures.push(`${file.name}: ${message}`);
-                    showError(failures.join('\n'));
+                const problem = await toProblem(error);
+                if (problem.code === 'AlreadyExists') {
+                    // Merges into the folder that is there.
+                    targets.set(folder, joinPath(parent, name));
+                } else {
+                    upload.failures.push(`${folder}: ${problem.message}`);
+                    reportUploadFailures(upload.failures);
                 }
             }
         }
 
-        const hadFocus = uploadPanel.contains(document.activeElement);
-        activeUpload = null;
-        uploadPanel.hidden = true;
-        updateToolbar();
-        if (hadFocus) {
-            uploadButton.focus();
+        return targets;
+    }
+
+    // Sends the files one at a time, asking once about the names that are taken.
+    async function sendUploads(upload, rootId, items) {
+        const conflicts = [];
+
+        async function attempt(queue, keepBoth) {
+            for (const [index, item] of queue.entries()) {
+                if (upload.cancelled) {
+                    break;
+                }
+
+                const { name } = item.file;
+                uploadText.textContent = t('upload.uploading', { name, index: index + 1, total: queue.length });
+                try {
+                    upload.request = new XMLHttpRequest();
+                    uploadProgress.value = 0;
+                    await sendFile(upload.request, { rootId, path: item.path }, item.file, keepBoth, (fraction) => {
+                        uploadProgress.value = fraction;
+                    });
+                } catch (error) {
+                    const problem = await toProblem(error);
+                    if (upload.cancelled) {
+                        break;
+                    }
+
+                    if (!keepBoth && problem.code === 'AlreadyExists') {
+                        conflicts.push(item);
+                    } else {
+                        upload.failures.push(`${item.label}: ${problem.message}`);
+                        reportUploadFailures(upload.failures);
+                    }
+                }
+            }
         }
 
+        await attempt(items, false);
+        if (conflicts.length > 0 && !upload.cancelled) {
+            const message = conflicts.length === 1
+                ? t('conflict.one', { name: conflicts[0].file.name })
+                : tn('conflict.many', conflicts.length);
+            if (await askKeepBoth(view, message, t('conflict.skip'))) {
+                await attempt(conflicts, true);
+            }
+        }
+    }
+
+    // plan() resolves to the folders (relative paths) and files to upload, or to null.
+    async function runUpload(folderPath, plan) {
+        if (!listing || trashMode) {
+            return;
+        }
+
+        if (activeUpload) {
+            showNotice(t('upload.busy'));
+            return;
+        }
+
+        const destination = { rootId: listing.RootId, path: folderPath ?? listing.Path };
+        const upload = { cancelled: false, request: null, failures: [] };
+        activeUpload = upload;
+        showError('');
+        showNotice('');
+        uploadText.textContent = t('upload.reading');
+        uploadProgress.value = 0;
+        uploadPanel.hidden = false;
+        updateToolbar();
+
+        try {
+            const planned = await plan(upload);
+            if (planned && !upload.cancelled) {
+                if (planned.files.length > MAX_UPLOAD_FILES || planned.folders.length > MAX_UPLOAD_FILES) {
+                    upload.failures.push(t('upload.tooMany', { max: MAX_UPLOAD_FILES.toLocaleString(getLocale()) }));
+                } else {
+                    const targets = await createUploadFolders(upload, destination, planned.folders);
+                    const items = planned.files
+                        .filter(({ folder }) => targets.has(folder))
+                        .map(({ folder, file }) => ({
+                            path: targets.get(folder),
+                            file,
+                            label: joinPath(folder, file.name)
+                        }));
+                    const skipped = planned.files.length - items.length;
+                    if (skipped > 0) {
+                        upload.failures.push(tn('upload.skippedFiles', skipped));
+                    }
+
+                    await sendUploads(upload, destination.rootId, items);
+                }
+            }
+        } finally {
+            const hadFocus = uploadPanel.contains(document.activeElement);
+            activeUpload = null;
+            uploadPanel.hidden = true;
+            updateToolbar();
+            if (hadFocus) {
+                uploadButton.focus();
+            }
+        }
+
+        reportUploadFailures(upload.failures);
         await refresh();
     }
 
@@ -1511,10 +1907,12 @@ export default function (view) {
         selectAll.indeterminate = count > 0 && !selectAll.checked;
         selectionBar.hidden = count === 0;
         const size = count > 0 ? filesSize(selectedEntries()) : '';
-        selectionText.textContent = size ? `${count} selected, ${size}` : `${count} selected`;
+        selectionText.textContent = size
+            ? tn('selection.countSize', count, { size })
+            : tn('selection.count', count);
         if (count !== announcedCount) {
             announcedCount = count;
-            selectionStatus.textContent = `${count} selected`;
+            selectionStatus.textContent = tn('selection.count', count);
         }
     }
 
@@ -1591,24 +1989,33 @@ export default function (view) {
 
     function isBusy() {
         if (groupBusy) {
-            showNotice('Wait for the current operation to finish.');
+            showNotice(t('operation.busy'));
         }
 
         return groupBusy;
     }
 
     // Sends one request per entry, asking once about the names that are taken.
-    async function runBatch(entries, { progress, verb, send }) {
+    // operation, when given, shows the progress of long requests and stops the group.
+    async function runBatch(entries, { progress, failed, send, operation }) {
         const conflicts = [];
         const failures = [];
         async function attempt(items, keepBoth) {
             for (const [index, entry] of items.entries()) {
-                showNotice(`${progress} ${index + 1} of ${items.length}\u2026`);
+                if (operation?.cancelled) {
+                    break;
+                }
+
+                showNotice(progress(index + 1, items.length));
                 try {
-                    await send(entry, keepBoth);
+                    await (operation
+                        ? operation.run((operationId) => send(entry, keepBoth, operationId), index)
+                        : send(entry, keepBoth));
                 } catch (error) {
                     const problem = await toProblem(error);
-                    if (!keepBoth && problem.code === 'AlreadyExists') {
+                    if (problem.code === 'Cancelled' && operation) {
+                        operation.cancelled = true;
+                    } else if (!keepBoth && problem.code === 'AlreadyExists') {
                         conflicts.push(entry);
                     } else {
                         failures.push({ name: entry.Name, reason: problem.message });
@@ -1622,22 +2029,24 @@ export default function (view) {
         try {
             await attempt(entries, false);
             showNotice('');
-            const message = conflicts.length === 1
-                ? '1 item already exists in the destination.'
-                : `${conflicts.length} items already exist in the destination.`;
-            if (conflicts.length > 0 && await askKeepBoth(view, message, 'Skip')) {
+            const message = tn('conflict.many', conflicts.length);
+            if (conflicts.length > 0 && !operation?.cancelled && await askKeepBoth(view, message, t('conflict.skip'))) {
                 await attempt(conflicts, true);
                 showNotice('');
             }
         } finally {
             groupBusy = false;
+            operation?.close();
         }
 
         if (failures.length > 0) {
-            const names = failures.slice(0, MAX_REPORTED_NAMES).map((failure) => failure.name).join(', ');
+            let names = failures.slice(0, MAX_REPORTED_NAMES).map((failure) => failure.name).join(', ');
             const more = failures.length - MAX_REPORTED_NAMES;
-            showError(`Could not ${verb} ${countLabel(failures.length, 'item')}: ${names}`
-                + `${more > 0 ? ` and ${more} more` : ''}.\n${failures[0].reason}`);
+            if (more > 0) {
+                names = tn('batch.andMore', more, { names });
+            }
+
+            showError(`${failed(tn('items', failures.length), names)}\n${failures[0].reason}`);
         }
     }
 
@@ -1655,22 +2064,34 @@ export default function (view) {
             ? entries.filter((entry) => parentPath(entry.Path) !== destination.path)
             : entries;
         let skippedLinks = 0;
+        const operation = createOperation(
+            move ? tn('operation.movingItems', items.length) : tn('operation.copyingItems', items.length),
+            items.length);
         await runBatch(items, {
-            progress: move ? 'Moving' : 'Copying',
-            verb: move ? 'move' : 'copy',
-            send: async (entry, keepBoth) => {
+            operation,
+            progress: (index, total) => (move
+                ? t('batch.moving', { index, total })
+                : t('batch.copying', { index, total })),
+            failed: (count, names) => (move
+                ? t('batch.moveFailed', { items: count, names })
+                : t('batch.copyFailed', { items: count, names })),
+            send: async (entry, keepBoth, operationId) => {
                 const result = await postJson(`FileManager/Items/${move ? 'Move' : 'Copy'}`, {
                     RootId: rootId,
                     Path: entry.Path,
                     DestinationRootId: destination.rootId,
                     DestinationPath: destination.path,
                     KeepBoth: keepBoth
-                });
+                }, { operationId });
                 skippedLinks += result.SkippedLinks;
             }
         });
         if (skippedLinks > 0) {
-            showNotice(`${skippedLinks} symbolic link(s) were skipped.`);
+            showNotice(tn('linksSkipped', skippedLinks));
+        }
+
+        if (operation.cancelled) {
+            showNotice(t('operation.cancelled'));
         }
 
         await finishGroup();
@@ -1685,16 +2106,15 @@ export default function (view) {
         const { RootId, Path } = listing;
         const folders = new Set(entries.map((entry) => parentPath(entry.Path)));
         const commonPath = folders.size === 1 ? [...folders][0] : null;
-        const action = move ? 'Move' : 'Copy';
         const destination = await pickDestination(view, {
             roots,
             rootId: RootId,
             startPath: commonPath ?? Path,
             unchangedPath: move ? commonPath : null,
-            title: `${action} ${countLabel(entries.length, 'item')}`,
-            action,
+            title: move ? tn('action.moveItems', entries.length) : tn('action.copyItems', entries.length),
+            confirmLabel: move ? t('move.here') : t('copy.here'),
             check: (candidate) => (candidate.rootId === RootId && isWithinFolders(candidate.path, entries)
-                ? 'A folder cannot be moved or copied into itself. Choose another destination.'
+                ? t('picker.intoItself')
                 : '')
         });
         if (destination) {
@@ -1709,14 +2129,14 @@ export default function (view) {
 
         const entries = outermostEntries(selectedEntries());
         const rootId = listing.RootId;
-        const choice = await confirmDelete(view, `Move ${countLabel(entries.length, 'item')} to the trash?`);
+        const choice = await confirmDelete(view, tn('delete.questionItems', entries.length));
         if (!choice) {
             return;
         }
 
         await runBatch(entries, {
-            progress: 'Deleting',
-            verb: 'delete',
+            progress: (index, total) => t('batch.deleting', { index, total }),
+            failed: (count, names) => t('batch.deleteFailed', { items: count, names }),
             send: (entry) => sendDelete('FileManager/Items', { rootId, path: entry.Path, permanent: choice.permanent })
         });
         await finishGroup();
@@ -1728,7 +2148,9 @@ export default function (view) {
         const group = selection.size >= 2 && selection.has(entry.Path);
         const menu = createElement('div', 'fmMenu');
         menu.setAttribute('role', 'menu');
-        menu.setAttribute('aria-label', `Actions for ${group ? `${selection.size} selected items` : entry.Name}`);
+        menu.setAttribute('aria-label', group
+            ? tn('actions.forSelection', selection.size)
+            : t('actions.for', { name: entry.Name }));
 
         const onOutside = (event) => {
             if (!menu.contains(event.target) && !button.contains(event.target)) {
@@ -1757,31 +2179,31 @@ export default function (view) {
 
         const kind = fileKind(entry);
         const openAction = kind
-            ? [[kind === 'text' ? 'Edit' : 'Preview', () => openFile(entry, rootId, button)]]
+            ? [[kind === 'text' ? t('common.edit') : t('common.preview'), () => openFile(entry, rootId, button)]]
             : [];
         const archiveActions = [];
         if (entry.IsDirectory) {
-            archiveActions.push(['Download as zip', () => downloadZip(rootId, entry, button)]);
+            archiveActions.push([t('common.downloadZip'), () => downloadZip(rootId, entry, button)]);
         } else if (entry.Name.toLowerCase().endsWith('.zip')) {
-            archiveActions.push(['Extract', () => extractEntry(entry, rootId, button)]);
+            archiveActions.push([t('common.extract'), () => extractEntry(entry, rootId, button)]);
         }
 
         const locationAction = results
-            ? [['Open location', () => openFolder(rootId, parentPath(entry.Path), { focusKey: entry.Path })]]
+            ? [[t('action.openLocation'), () => openFolder(rootId, parentPath(entry.Path), { focusKey: entry.Path })]]
             : [];
         const entryActions = [
             ...openAction,
             ...locationAction,
-            ['Rename', () => renameEntry(entry, rootId, button)],
-            ['Move', () => transferEntry(entry, rootId, button, true)],
-            ['Copy', () => transferEntry(entry, rootId, button, false)],
+            [t('common.rename'), () => renameEntry(entry, rootId, button)],
+            [t('common.move'), () => transferEntry(entry, rootId, button, true)],
+            [t('common.copy'), () => transferEntry(entry, rootId, button, false)],
             ...archiveActions,
-            ['Delete', () => deleteEntry(entry, rootId, button)]
+            [t('common.delete'), () => deleteEntry(entry, rootId, button)]
         ];
         const groupActions = [
-            [`Move ${selection.size} items`, () => transferSelection(true)],
-            [`Copy ${selection.size} items`, () => transferSelection(false)],
-            [`Delete ${selection.size} items`, deleteSelection]
+            [tn('action.moveItems', selection.size), () => transferSelection(true)],
+            [tn('action.copyItems', selection.size), () => transferSelection(false)],
+            [tn('action.deleteItems', selection.size), deleteSelection]
         ];
         const items = (group ? groupActions : entryActions).map(([text, action]) => {
             const item = createPlainButton(text, () => {
@@ -1829,7 +2251,7 @@ export default function (view) {
     }
 
     function createMoreButton(entry, rootId) {
-        const button = createIconButton('more_vert', 'More actions', `Actions for ${entry.Name}`);
+        const button = createIconButton('more_vert', t('actions.more'), t('actions.for', { name: entry.Name }));
         button.classList.add('fmRowFocus');
         button.setAttribute('aria-haspopup', 'menu');
         button.setAttribute('aria-expanded', 'false');
@@ -1858,7 +2280,7 @@ export default function (view) {
     function createFileActions(entry, rootId, moreButton) {
         const actions = createElement('div', 'fmActions');
         if (!entry.IsDirectory) {
-            const button = createIconButton('file_download', 'Download', `Download ${entry.Name}`);
+            const button = createIconButton('file_download', t('common.download'), t('actions.download', { name: entry.Name }));
             button.addEventListener('click', () => download(rootId, entry, button));
             actions.append(button);
         }
@@ -1893,14 +2315,14 @@ export default function (view) {
 
     function createLinkMark() {
         const linkIcon = createIcon('link', 'fmLinkIcon');
-        linkIcon.title = 'Symbolic link';
-        return [linkIcon, createElement('span', 'fmHidden', '(symbolic link)')];
+        linkIcon.title = t('link.title');
+        return [linkIcon, createElement('span', 'fmHidden', t('link.hidden'))];
     }
 
     function createSelectBox(entry) {
         const box = createElement('input', 'fmSelect');
         box.type = 'checkbox';
-        box.setAttribute('aria-label', `Select ${entry.Name}`);
+        box.setAttribute('aria-label', t('actions.select', { name: entry.Name }));
         return box;
     }
 
@@ -1908,7 +2330,7 @@ export default function (view) {
         const row = createElement('tr');
         row.dataset.key = entry.Path;
         row.draggable = canDrag;
-        const modified = new Date(entry.Modified).toLocaleString();
+        const modified = formatDate(entry.Modified);
         row.append(createCell(createSelectBox(entry), 'fmSelectCell'), createCell(createNameContent(entry)));
         if (results) {
             row.append(createCell(parentPath(entry.Path) || '/', 'fmLocationCell'));
@@ -1946,39 +2368,78 @@ export default function (view) {
         }
     }
 
-    function fetchThumbnailUrl(key, rootId, path) {
-        let url = thumbnailUrls.get(key);
-        if (url) {
-            return url;
+    function discardThumbnail(key) {
+        const cached = thumbnailCache.get(key);
+        if (cached?.url) {
+            URL.revokeObjectURL(cached.url);
         }
 
+        thumbnailCache.delete(key);
+    }
+
+    function releaseThumbnails() {
+        stopThumbnails();
+        [...thumbnailCache.keys()].forEach(discardThumbnail);
+    }
+
+    // Drops the thumbnails used the longest ago; pending ones are not counted out.
+    function trimThumbnails() {
+        for (const [key, cached] of thumbnailCache) {
+            if (thumbnailCache.size <= MAX_CACHED_THUMBNAILS) {
+                break;
+            }
+
+            if (cached.url) {
+                discardThumbnail(key);
+            }
+        }
+    }
+
+    function fetchThumbnailUrl(key, rootId, path, size) {
+        let cached = thumbnailCache.get(key);
+        if (cached) {
+            // Moves it to the end of the eviction order.
+            thumbnailCache.delete(key);
+            thumbnailCache.set(key, cached);
+            return cached.promise;
+        }
+
+        cached = { url: null, promise: null };
+        thumbnailCache.set(key, cached);
         thumbnailRequests++;
-        url = postJson('FileManager/DownloadTickets', { RootId: rootId, Path: path, Inline: true })
-            .then(({ Ticket }) => ApiClient.getUrl(`FileManager/Downloads/${encodeURIComponent(Ticket)}`))
+        cached.promise = requestThumbnail(rootId, path, size)
+            .then((blob) => {
+                // The cache was released while the image was on its way.
+                if (thumbnailCache.get(key) !== cached) {
+                    throw new Error('The thumbnail is no longer needed.');
+                }
+
+                cached.url = URL.createObjectURL(blob);
+                trimThumbnails();
+                return cached.url;
+            })
             .catch((error) => {
-                thumbnailUrls.delete(key);
+                if (thumbnailCache.get(key) === cached) {
+                    thumbnailCache.delete(key);
+                }
+
                 throw error;
             })
             .finally(() => {
                 thumbnailRequests--;
                 loadQueuedThumbnails();
             });
-        thumbnailUrls.set(key, url);
-        if (thumbnailUrls.size > MAX_CACHED_THUMBNAILS) {
-            thumbnailUrls.delete(thumbnailUrls.keys().next().value);
-        }
-
-        return url;
+        return cached.promise;
     }
 
     // The icon stays in place until the image has loaded, and for good when it cannot be.
     async function showThumbnail(box) {
-        const { rootId, source } = thumbnailSources.get(box);
-        const key = JSON.stringify([rootId, source.Path, source.Modified]);
+        const { rootId, source, size } = thumbnailSources.get(box);
+        const key = JSON.stringify([rootId, source.Path, source.Modified, source.Size, size]);
         const generation = thumbnailGeneration;
         let url;
         try {
-            url = await fetchThumbnailUrl(key, rootId, source.Path);
+            url = await fetchThumbnailUrl(key, rootId, source.Path, size);
         } catch (error) {
             if (!thumbnailFailureLogged) {
                 thumbnailFailureLogged = true;
@@ -1995,12 +2456,10 @@ export default function (view) {
         const image = createElement('img');
         image.alt = '';
         image.decoding = 'async';
-        image.loading = 'lazy';
         image.draggable = false;
         image.addEventListener('load', () => box.classList.add('fmThumbLoaded'));
         image.addEventListener('error', () => {
-            // The ticket may have expired: the next render asks for a new one.
-            thumbnailUrls.delete(key);
+            discardThumbnail(key);
             image.remove();
         });
         image.src = url;
@@ -2015,7 +2474,7 @@ export default function (view) {
     }
 
     // files is null where the other files of the folder are unknown, as in search results.
-    function createThumbnail(entry, rootId, files) {
+    function createThumbnail(entry, rootId, files, size) {
         const box = createElement('span', 'fmThumb');
         box.append(createIcon(entry.IsDirectory ? 'folder' : 'insert_drive_file', 'fmTileIcon'));
         const kind = fileKind(entry);
@@ -2026,7 +2485,7 @@ export default function (view) {
         }
 
         if (source) {
-            thumbnailSources.set(box, { rootId, source });
+            thumbnailSources.set(box, { rootId, source, size });
             thumbnailObserver?.observe(box);
         }
 
@@ -2050,7 +2509,8 @@ export default function (view) {
         });
         main.classList.add('fmTileMain');
         main.title = entry.Name;
-        main.append(createThumbnail(entry, rootId, files), createElement('span', 'fmTileName', entry.Name));
+        const size = window.devicePixelRatio >= 2 ? LARGE_THUMBNAIL_SIZE : TILE_THUMBNAIL_SIZE;
+        main.append(createThumbnail(entry, rootId, files, size), createElement('span', 'fmTileName', entry.Name));
         if (results) {
             main.append(createElement('span', 'fmTileLocation', parentPath(entry.Path) || '/'));
         }
@@ -2074,10 +2534,10 @@ export default function (view) {
             createIcon(item.IsDirectory ? 'folder' : 'insert_drive_file'),
             createElement('span', 'fmName', item.Name));
 
-        const restoreButton = createIconButton('restore_from_trash', 'Restore', `Restore ${item.Name}`);
+        const restoreButton = createIconButton('restore_from_trash', t('common.restore'), t('actions.restore', { name: item.Name }));
         restoreButton.classList.add('fmRowFocus');
         restoreButton.addEventListener('click', () => restore(item, rootId, restoreButton));
-        const deleteButton = createIconButton('delete_forever', 'Delete permanently', `Delete ${item.Name} permanently`);
+        const deleteButton = createIconButton('delete_forever', t('delete.permanently'), t('actions.deletePermanently', { name: item.Name }));
         deleteButton.addEventListener('click', () => deleteTrashItem(item, rootId, deleteButton));
         const actions = createElement('div', 'fmActions');
         actions.append(restoreButton, deleteButton);
@@ -2086,7 +2546,7 @@ export default function (view) {
             createCell(name),
             createCell(createElement('span', 'fmName', item.OriginalPath)),
             createCell(item.IsDirectory ? '' : formatSize(item.Size), 'fmNarrowHidden'),
-            createCell(new Date(item.Deleted).toLocaleString(), 'fmNarrowHidden'),
+            createCell(formatDate(item.Deleted), 'fmNarrowHidden'),
             createCell(actions));
         return row;
     }
@@ -2144,22 +2604,22 @@ export default function (view) {
 
     function createEntryDetails(entry) {
         const rootId = listing.RootId;
-        const facts = [['Kind', kindLabel(entry)]];
+        const facts = [[t('details.kind'), kindLabel(entry)]];
         if (entry.IsLink) {
-            facts.push(['Note', 'Symbolic link']);
+            facts.push([t('details.note'), t('link.title')]);
         }
 
         if (!entry.IsDirectory && typeof entry.Size === 'number') {
-            facts.push(['Size', formatSize(entry.Size)]);
+            facts.push([t('common.size'), formatSize(entry.Size)]);
         }
 
-        facts.push(['Modified', new Date(entry.Modified).toLocaleString()]);
+        facts.push([t('common.modified'), formatDate(entry.Modified)]);
         if (entry.Mode) {
-            facts.push(['Permissions', entry.Mode]);
+            facts.push([t('details.permissions'), entry.Mode]);
         }
 
         if (results) {
-            facts.push(['Location', parentPath(entry.Path) || '/']);
+            facts.push([t('common.location'), parentPath(entry.Path) || '/']);
         }
 
         const list = createElement('dl', 'fmDetailsList');
@@ -2169,25 +2629,26 @@ export default function (view) {
         const kind = fileKind(entry);
         if (entry.IsDirectory) {
             buttons.push(
-                createDetailsButton('open', 'Open', () => openFolder(rootId, entry.Path)),
-                createDetailsButton('download', 'Download as zip', (button) => downloadZip(rootId, entry, button)));
+                createDetailsButton('open', t('common.open'), () => openFolder(rootId, entry.Path)),
+                createDetailsButton('download', t('common.downloadZip'), (button) => downloadZip(rootId, entry, button)));
         } else {
             if (kind) {
                 buttons.push(createDetailsButton(
-                    'open', kind === 'text' ? 'Edit' : 'Preview', (button) => openFile(entry, rootId, button)));
+                    'open', kind === 'text' ? t('common.edit') : t('common.preview'),
+                    (button) => openFile(entry, rootId, button)));
             }
 
-            buttons.push(createDetailsButton('download', 'Download', (button) => download(rootId, entry, button)));
+            buttons.push(createDetailsButton('download', t('common.download'), (button) => download(rootId, entry, button)));
         }
 
         buttons.push(
-            createDetailsButton('rename', 'Rename', (button) => renameEntry(entry, rootId, button)),
-            createDetailsButton('delete', 'Delete', (button) => deleteEntry(entry, rootId, button)));
+            createDetailsButton('rename', t('common.rename'), (button) => renameEntry(entry, rootId, button)),
+            createDetailsButton('delete', t('common.delete'), (button) => deleteEntry(entry, rootId, button)));
         const actions = createElement('div', 'fmDetailsActions');
         actions.append(...buttons);
 
         return [
-            createThumbnail(entry, rootId, folderFiles(shownEntries())),
+            createThumbnail(entry, rootId, folderFiles(shownEntries()), LARGE_THUMBNAIL_SIZE),
             createElement('h3', 'fmDetailsName', entry.Name),
             list,
             actions
@@ -2196,13 +2657,13 @@ export default function (view) {
 
     function createFolderDetails() {
         const root = roots.find((candidate) => candidate.Id === listing.RootId);
-        const name = listing.Path ? listing.Path.split('/').pop() : root?.Name ?? 'Folder';
+        const name = listing.Path ? listing.Path.split('/').pop() : root?.Name ?? t('common.folder');
         const box = createElement('span', 'fmThumb');
         box.append(createIcon('folder', 'fmTileIcon'));
         return [
             box,
             createElement('h3', 'fmDetailsName', name),
-            createElement('p', '', countLabel(listing.Entries.length, 'item')),
+            createElement('p', '', tn('items', listing.Entries.length)),
             createElement('p', 'fmDetailsSpace', spaceText.textContent)
         ];
     }
@@ -2211,11 +2672,11 @@ export default function (view) {
         const size = filesSize(selectedEntries());
         const actions = createElement('div', 'fmDetailsActions');
         actions.append(
-            createDetailsButton('move', 'Move', () => transferSelection(true)),
-            createDetailsButton('copy', 'Copy', () => transferSelection(false)),
-            createDetailsButton('delete', 'Delete', deleteSelection));
+            createDetailsButton('move', t('common.move'), () => transferSelection(true)),
+            createDetailsButton('copy', t('common.copy'), () => transferSelection(false)),
+            createDetailsButton('delete', t('common.delete'), deleteSelection));
         return [
-            createElement('h3', 'fmDetailsName', `${selection.size} items selected`),
+            createElement('h3', 'fmDetailsName', tn('details.selected', selection.size)),
             ...(size ? [createElement('p', '', size)] : []),
             actions
         ];
@@ -2265,7 +2726,7 @@ export default function (view) {
         let text = '';
         try {
             const space = await getJson('FileManager/Space', path ? { rootId, path } : { rootId });
-            text = `${formatSize(space.FreeBytes)} free of ${formatSize(space.TotalBytes)}`;
+            text = t('status.space', { free: formatSize(space.FreeBytes), total: formatSize(space.TotalBytes) });
         } catch {
             // The free space is informative only: browsing works without it.
         }
@@ -2284,7 +2745,7 @@ export default function (view) {
             }
         });
         sortSelect.value = sort.key;
-        const label = `Sort direction: ${sort.ascending ? 'ascending' : 'descending'}`;
+        const label = sort.ascending ? t('sort.ascending') : t('sort.descending');
         sortDirection.title = label;
         sortDirection.setAttribute('aria-label', label);
         const icon = sortDirection.querySelector('.material-icons');
@@ -2304,7 +2765,7 @@ export default function (view) {
     function renderBreadcrumb() {
         const root = roots.find((candidate) => candidate.Id === listing.RootId);
         const segments = listing.Path ? listing.Path.split('/') : [];
-        const names = [root ? root.Name : 'Folder', ...segments];
+        const names = [root ? root.Name : t('common.folder'), ...segments];
         const nodes = names.flatMap((name, index) => {
             const path = segments.slice(0, index).join('/');
             const crumb = createPlainButton(name, () => openFolder(listing.RootId, path));
@@ -2402,10 +2863,11 @@ export default function (view) {
             return;
         }
 
-        searchTitle.textContent = `Results for "${results.Query}" in ${locationLabel(roots, results.RootId, results.Path)}`;
-        searchNote.textContent = results.Truncated
-            ? `Only the first ${results.Entries.length} results are shown. Refine the search.`
-            : '';
+        searchTitle.textContent = t('search.title', {
+            query: results.Query,
+            location: locationLabel(roots, results.RootId, results.Path)
+        });
+        searchNote.textContent = results.Truncated ? tn('search.truncated', results.Entries.length) : '';
     }
 
     async function runSearch(request, { keepMessages = false, focusKey } = {}) {
@@ -2465,9 +2927,7 @@ export default function (view) {
                 return '';
             }
 
-            return days === 0
-                ? 'Items are kept until you delete them.'
-                : `Items are removed automatically after ${days} days.`;
+            return days === 0 ? t('trash.kept') : tn('trash.retention', days);
         } catch {
             // The note is informative only: the trash works without it.
             return '';
@@ -2536,7 +2996,7 @@ export default function (view) {
 
     function renderRootOptions() {
         rootSelect.replaceChildren(...roots.map((root) => {
-            const option = createElement('option', '', root.Available ? root.Name : `${root.Name} (unavailable)`);
+            const option = createElement('option', '', root.Available ? root.Name : t('root.unavailable', { name: root.Name }));
             option.value = root.Id;
             option.disabled = !root.Available;
             return option;
@@ -2569,9 +3029,7 @@ export default function (view) {
         target = null;
         setTrashMode(false);
         setLoading(false);
-        noRootsMessage.textContent = roots.length === 0
-            ? 'No folders are configured yet.'
-            : 'None of the configured folders is currently available.';
+        noRootsMessage.textContent = roots.length === 0 ? t('roots.none') : t('roots.noneAvailable');
         noRoots.hidden = false;
     }
 
@@ -2867,13 +3325,15 @@ export default function (view) {
         }
 
         const destination = { rootId: listing.RootId, path };
-        const action = copy ? 'Copy' : 'Move';
         if (entries.length > 1) {
+            const location = locationLabel(roots, destination.rootId, path);
             const confirmed = await confirmAction(
                 view,
-                `${action} items`,
-                `${action} ${entries.length} items to "${locationLabel(roots, destination.rootId, path)}"?`,
-                action);
+                copy ? t('drop.copyTitle') : t('drop.moveTitle'),
+                copy
+                    ? tn('drop.copyQuestion', entries.length, { location })
+                    : tn('drop.moveQuestion', entries.length, { location }),
+                copy ? t('common.copy') : t('common.move'));
             if (!confirmed) {
                 return;
             }
@@ -2883,14 +3343,26 @@ export default function (view) {
     }
 
     function dropFiles(dataTransfer, path) {
-        const items = Array.from(dataTransfer.items).filter((item) => item.kind === 'file');
-        const isFolder = (item) => Boolean(item.webkitGetAsEntry?.()?.isDirectory);
-        const folders = items.filter(isFolder);
-        const files = items.filter((item) => !isFolder(item)).map((item) => item.getAsFile()).filter(Boolean);
-        uploadFiles(files, path);
-        // After the upload has started, which clears the notice.
-        if (folders.length > 0) {
-            showNotice('Folders cannot be uploaded yet.');
+        // The dropped data can only be read while the event is being handled.
+        const folders = [];
+        const files = [];
+        Array.from(dataTransfer.items)
+            .filter((item) => item.kind === 'file')
+            .forEach((item) => {
+                const entry = item.webkitGetAsEntry?.();
+                if (entry?.isDirectory) {
+                    folders.push(entry);
+                } else {
+                    const file = item.getAsFile();
+                    if (file) {
+                        files.push(file);
+                    }
+                }
+            });
+        if (folders.length === 0) {
+            uploadFiles(files, path);
+        } else {
+            runUpload(path, (upload) => readDroppedEntries(upload, folders, files));
         }
     }
 
@@ -3017,6 +3489,12 @@ export default function (view) {
         fileInput.value = '';
         uploadFiles(files);
     });
+    uploadFolderButton.addEventListener('click', () => folderInput.click());
+    folderInput.addEventListener('change', () => {
+        const files = Array.from(folderInput.files);
+        folderInput.value = '';
+        uploadPickedFolder(files);
+    });
     uploadCancel.addEventListener('click', () => {
         if (activeUpload) {
             activeUpload.cancelled = true;
@@ -3051,11 +3529,23 @@ export default function (view) {
         });
     });
 
-    view.addEventListener('viewshow', reload);
+    view.addEventListener('viewshow', async () => {
+        operations.forEach((operation) => operation.resume());
+        await loadStrings();
+        localizeDocument(view);
+        updateToolbar();
+        renderSortState();
+        reload();
+    });
     view.addEventListener('viewbeforehide', () => {
         closeMenu?.();
         endDrag();
-        stopThumbnails();
+        releaseThumbnails();
+        operations.forEach((operation) => operation.pause());
         view.querySelectorAll('dialog').forEach((dialog) => dialog.close());
+    });
+    view.addEventListener('viewdestroy', () => {
+        releaseThumbnails();
+        operations.forEach((operation) => operation.pause());
     });
 }

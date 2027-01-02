@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Translating - Jellyfin File Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <p class="site-title"><a href="index.html">Jellyfin File Manager</a></p>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="installation.html">Installation</a></li>
+          <li><a href="usage.html">Usage</a></li>
+          <li><a href="configuration.html">Configuration</a></li>
+          <li><a href="api.html">API</a></li>
+          <li><a href="translating.html" aria-current="page">Translating</a></li>
+          <li><a href="changelog.html">Changelog</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1>Translating</h1>
+
+    <p>The File Manager page and its settings page are translated with one JSON file per language, in <code>src/Jellyfin.Plugin.FileManager/Web/strings/</code>. <code>en.json</code> is the reference: a key that a translation does not have is shown in English. The language is the display language of the Jellyfin user, or else that of the browser. Detailed error messages sent by the server stay in English.</p>
+
+    <h2>Add a language</h2>
+    <ol>
+      <li>Copy <code>en.json</code> to <code>&lt;tag&gt;.json</code>, where the tag is the language tag, such as <code>de</code> or <code>pt-BR</code>.</li>
+      <li>Translate the values only. Keep the keys, and keep placeholders such as <code>{name}</code> as they are.</li>
+      <li>Add the tag to the <code>LANGUAGES</code> list in <code>Web/i18n.js</code>.</li>
+      <li>In <code>Plugin.cs</code>, register a page named <code>filemanagerstrings-&lt;tag&gt;</code> next to the existing ones. The file is embedded in the plugin by the <code>Web\**\*</code> item of the project file; its resource path is <code>strings.&lt;tag&gt;.json</code> below the <code>Web</code> prefix.</li>
+      <li>Run <code>python3 build/check_strings.py</code>. It fails on unknown keys, on placeholders that differ from <code>en.json</code> and on keys used by the pages but missing from <code>en.json</code>. Missing translations are only warnings.</li>
+    </ol>
+
+    <h2>Plurals</h2>
+    <p>Keys ending in <code>.one</code> and <code>.other</code> are the plural forms of one text, chosen by the rules of the language. A language that needs more forms can add keys such as <code>.few</code> or <code>.many</code> to <code>en.json</code> and to its own file; <code>.other</code> is used for a missing form.</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>Jellyfin File Manager 0.9.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>

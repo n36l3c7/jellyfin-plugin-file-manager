@@ -12,43 +12,43 @@
         <div class="content-primary">
             <form class="fmForm" novalidate>
                 <div class="verticalSection">
-                    <h2 class="sectionTitle">File Manager</h2>
-                    <div class="fieldDescription">
+                    <h2 class="sectionTitle" data-i18n="app.title">File Manager</h2>
+                    <div class="fieldDescription" data-i18n="config.intro">
                         The file manager can only reach the folders listed here and their contents.
                         Enter absolute paths as seen by the server. If Jellyfin runs under Docker, use the paths inside the container.
                     </div>
                 </div>
                 <div class="fmError" role="alert" hidden></div>
                 <div class="fmRoots"></div>
-                <p class="fmNoRoots fieldDescription" hidden>No folders configured yet.</p>
+                <p class="fmNoRoots fieldDescription" hidden data-i18n="config.noFolders">No folders configured yet.</p>
                 <div>
                     <button is="emby-button" type="button" class="raised fmAdd">
                         <span class="material-icons add" aria-hidden="true"></span>
-                        <span>Add folder</span>
+                        <span data-i18n="config.addFolder">Add folder</span>
                     </button>
                 </div>
                 <div class="inputContainer">
-                    <input is="emby-input" type="number" class="fmRetention" min="0" step="1" inputmode="numeric" label="Trash retention (days)" aria-label="Trash retention (days)" aria-describedby="fmRetentionHelp" />
-                    <div class="fieldDescription" id="fmRetentionHelp">0 keeps deleted items until you remove them</div>
+                    <input is="emby-input" type="number" class="fmRetention" min="0" step="1" inputmode="numeric" label="Trash retention (days)" aria-label="Trash retention (days)" data-i18n-label="config.retention" data-i18n-aria-label="config.retention" aria-describedby="fmRetentionHelp" />
+                    <div class="fieldDescription" id="fmRetentionHelp" data-i18n="config.retentionHelp">0 keeps deleted items until you remove them</div>
                 </div>
                 <div class="inputContainer">
-                    <input is="emby-input" type="number" class="fmMaxUpload" min="0" step="1" inputmode="numeric" label="Maximum upload size (MiB)" aria-label="Maximum upload size (MiB)" aria-describedby="fmMaxUploadHelp" />
-                    <div class="fieldDescription" id="fmMaxUploadHelp">0 means no limit</div>
+                    <input is="emby-input" type="number" class="fmMaxUpload" min="0" step="1" inputmode="numeric" label="Maximum upload size (MiB)" aria-label="Maximum upload size (MiB)" data-i18n-label="config.maxUpload" data-i18n-aria-label="config.maxUpload" aria-describedby="fmMaxUploadHelp" />
+                    <div class="fieldDescription" id="fmMaxUploadHelp" data-i18n="config.noLimit">0 means no limit</div>
                 </div>
                 <div class="inputContainer">
-                    <input is="emby-input" type="number" class="fmMaxExtract" min="0" step="1" inputmode="numeric" label="Maximum extracted size (MiB)" aria-label="Maximum extracted size (MiB)" aria-describedby="fmMaxExtractHelp" />
-                    <div class="fieldDescription" id="fmMaxExtractHelp">0 means no limit</div>
+                    <input is="emby-input" type="number" class="fmMaxExtract" min="0" step="1" inputmode="numeric" label="Maximum extracted size (MiB)" aria-label="Maximum extracted size (MiB)" data-i18n-label="config.maxExtract" data-i18n-aria-label="config.maxExtract" aria-describedby="fmMaxExtractHelp" />
+                    <div class="fieldDescription" id="fmMaxExtractHelp" data-i18n="config.noLimit">0 means no limit</div>
                 </div>
                 <div>
                     <label class="checkboxContainer">
                         <input is="emby-checkbox" type="checkbox" class="fmScanAfterChanges" aria-describedby="fmScanHelp" />
-                        <span>Scan libraries after changes</span>
+                        <span data-i18n="config.scan">Scan libraries after changes</span>
                     </label>
-                    <div class="fieldDescription checkboxFieldDescription" id="fmScanHelp">Queues a library scan one minute after the last change made with the file manager.</div>
+                    <div class="fieldDescription checkboxFieldDescription" id="fmScanHelp" data-i18n="config.scanHelp">Queues a library scan one minute after the last change made with the file manager.</div>
                 </div>
                 <div>
                     <button is="emby-button" type="submit" class="raised button-submit block fmSave" disabled>
-                        <span>Save</span>
+                        <span data-i18n="common.save">Save</span>
                     </button>
                 </div>
             </form>

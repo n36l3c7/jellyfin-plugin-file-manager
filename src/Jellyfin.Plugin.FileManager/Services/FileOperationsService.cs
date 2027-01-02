@@ -114,6 +114,7 @@ public sealed class FileOperationsService
     /// <param name="destinationPath">The destination folder path relative to the destination root.</param>
     /// <param name="keepBoth">Whether to pick a free name when the name is taken.</param>
     /// <param name="cancellationToken">Cancels a move that has to copy the data.</param>
+    /// <param name="progress">Receives the progress, if anyone follows it.</param>
     /// <returns>The moved entry.</returns>
     /// <exception cref="FileManagerException">The entry cannot be moved.</exception>
     public Task<TransferResult> MoveAsync(
@@ -122,7 +123,8 @@ public sealed class FileOperationsService
         string destinationRootId,
         string? destinationPath,
         bool keepBoth,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        OperationProgress? progress = null)
     {
         return FileSystemErrors.RunAsync(async () =>
         {
@@ -136,7 +138,7 @@ public sealed class FileOperationsService
                 return new TransferResult(EntryFactory.CreateResult(destinationRoot, folder, finalName, known), 0);
             }
 
-            var copy = new TreeCopy { IsMove = true };
+            var copy = new TreeCopy { IsMove = true, Progress = progress };
             finalName = await CopyIntoAsync(source, known, folder, name, keepBoth, copy, cancellationToken).ConfigureAwait(false);
             DeleteCopied(copy);
             return new TransferResult(EntryFactory.CreateResult(destinationRoot, folder, finalName, known), 0);
@@ -153,6 +155,7 @@ public sealed class FileOperationsService
     /// <param name="destinationPath">The destination folder path relative to the destination root.</param>
     /// <param name="keepBoth">Whether to pick a free name when the name is taken.</param>
     /// <param name="cancellationToken">Cancels the copy and removes what was written.</param>
+    /// <param name="progress">Receives the progress, if anyone follows it.</param>
     /// <returns>The copied entry.</returns>
     /// <exception cref="FileManagerException">The entry cannot be copied.</exception>
     public Task<TransferResult> CopyAsync(
@@ -161,13 +164,14 @@ public sealed class FileOperationsService
         string destinationRootId,
         string? destinationPath,
         bool keepBoth,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        OperationProgress? progress = null)
     {
         return FileSystemErrors.RunAsync(async () =>
         {
             var destinationRoot = _rootProvider.FindRoot(destinationRootId);
             var (source, known, folder) = PrepareTransfer(rootId, path, destinationRootId, destinationPath);
-            var copy = new TreeCopy();
+            var copy = new TreeCopy { Progress = progress };
             var name = Path.GetFileName(source.FullPath);
             var finalName = await CopyIntoAsync(source, known, folder, name, keepBoth, copy, cancellationToken).ConfigureAwait(false);
             return new TransferResult(EntryFactory.CreateResult(destinationRoot, folder, finalName, known), copy.SkippedLinks);
@@ -405,10 +409,13 @@ public sealed class FileOperationsService
             }
 
             copy.Visited.Add((source, Fingerprint.Folder));
+            copy.Progress?.FinishItem();
         }
         else
         {
-            copy.Visited.Add((source, await CopyFileAsync(source, target, staging, cancellationToken).ConfigureAwait(false)));
+            copy.Progress?.StartFile(Path.GetFileName(source.FullPath));
+            copy.Visited.Add((source, await CopyFileAsync(source, target, staging, copy.Progress, cancellationToken).ConfigureAwait(false)));
+            copy.Progress?.FinishItem();
         }
     }
 
@@ -417,6 +424,7 @@ public sealed class FileOperationsService
         ResolvedPath source,
         ResolvedPath target,
         StagedEntry staging,
+        OperationProgress? progress,
         CancellationToken cancellationToken)
     {
         var input = SafeFile.OpenRead(source);
@@ -426,7 +434,7 @@ public sealed class FileOperationsService
             var output = staging.CreateFile(target);
             await using (output.ConfigureAwait(false))
             {
-                await input.CopyToAsync(output, CopyBufferSize, cancellationToken).ConfigureAwait(false);
+                await CopyContentsAsync(input, output, progress, cancellationToken).ConfigureAwait(false);
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
                 ContentsCopied?.Invoke(source);
 
@@ -438,6 +446,24 @@ public sealed class FileOperationsService
             }
 
             return ReadFingerprint(input) == before ? before : null;
+        }
+    }
+
+    private static async Task CopyContentsAsync(Stream input, Stream output, OperationProgress? progress, CancellationToken cancellationToken)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        try
+        {
+            int read;
+            while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                progress?.AddBytes(read);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -479,6 +505,11 @@ public sealed class FileOperationsService
             throw new FileManagerException(FileManagerError.InvalidPath, "Symbolic links cannot be copied.");
         }
 
+        if (known.Size is { } size)
+        {
+            copy.Progress?.SetTotals(size, 1);
+        }
+
         var stagingPath = folder;
         var finalName = await StagedEntry.WriteAsync(
             folder,
@@ -486,10 +517,13 @@ public sealed class FileOperationsService
             known.IsDirectory,
             keepBoth,
             TemporaryNamer,
-            staging =>
+            async staging =>
             {
                 stagingPath = staging.Path;
-                return CopyTreeAsync(source, staging.Path, 0, staging, copy, cancellationToken);
+                await CopyTreeAsync(source, staging.Path, 0, staging, copy, cancellationToken).ConfigureAwait(false);
+
+                // The last moment to cancel: nothing is undone once the copy has its name.
+                cancellationToken.ThrowIfCancellationRequested();
             }).ConfigureAwait(false);
         StagedEntry.ApplyFolderPermissions(copy.Folders, stagingPath, folder.Child(finalName));
         return finalName;
@@ -515,6 +549,8 @@ public sealed class FileOperationsService
         /// rules out skipping anything.
         /// </summary>
         public bool IsMove { get; init; }
+
+        public OperationProgress? Progress { get; init; }
 
         public int SkippedLinks { get; set; }
 

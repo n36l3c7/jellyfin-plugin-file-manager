@@ -8,6 +8,7 @@ using Jellyfin.Plugin.FileManager.Models;
 using Jellyfin.Plugin.FileManager.ScheduledTasks;
 using Jellyfin.Plugin.FileManager.Security;
 using Jellyfin.Plugin.FileManager.Services;
+using MediaBrowser.Controller.Drawing;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
@@ -253,6 +254,8 @@ public sealed class WiringTests
         provider.Roots.AddRange(roots);
         services.AddSingleton<IRootProvider>(provider);
         services.AddSingleton(FakeLibraryManager.Create(() => { }));
+        services.AddSingleton(FakePaths.Create(string.Empty));
+        services.AddSingleton<IImageEncoder>(new FakeImageEncoder());
         return services.BuildServiceProvider();
     }
 }

@@ -1,7 +1,7 @@
 <div id="fileManagerPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-button,emby-select" data-controller="__plugin/filemanagerjs">
     <style>
         #fileManagerPage [hidden] { display: none !important; }
-        #fileManagerPage .content-primary { max-width: 70em; }
+        #fileManagerPage .content-primary { max-width: none; }
         #fileManagerPage .fmLocationBar,
         #fileManagerPage .fmToolbar { display: flex; flex-wrap: wrap; gap: 0.5em; margin-bottom: 0.5em; }
         #fileManagerPage .fmLocationBar { align-items: flex-end; column-gap: 1em; }
@@ -39,6 +39,8 @@
         #fileManagerPage .fmUploadPanel { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em 1em; margin: 1em 0; }
         #fileManagerPage .fmUploadText { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
         #fileManagerPage .fmUploadProgress { flex: 1 1 12em; min-width: 0; }
+        #fileManagerPage .fmOperationName { flex: 1 1 100%; margin: 0; opacity: 0.8; overflow-wrap: anywhere; }
+        #fileManagerPage .fmOperationPanel button { margin: 0; }
         #fileManagerPage .fmDropZone { min-height: 10em; border: 2px dashed transparent; border-radius: 0.3em; }
         #fileManagerPage .fmDropActive { border-color: currentColor; background: rgba(128, 128, 128, 0.15); }
         #fileManagerPage .fmTable { width: 100%; border-collapse: collapse; table-layout: fixed; }
@@ -154,71 +156,76 @@
     </style>
     <div data-role="content">
         <div class="content-primary">
-            <h2 class="sectionTitle">File Manager</h2>
+            <h2 class="sectionTitle" data-i18n="app.title">File Manager</h2>
             <div class="fmLocationBar">
                 <div class="selectContainer fmRootContainer">
-                    <select is="emby-select" class="fmRootSelect" label="Folder" aria-label="Folder"></select>
+                    <select is="emby-select" class="fmRootSelect" label="Folder" aria-label="Folder" data-i18n-label="common.folder" data-i18n-aria-label="common.folder"></select>
                 </div>
-                <nav class="fmBreadcrumb" aria-label="Breadcrumb"></nav>
+                <nav class="fmBreadcrumb" aria-label="Breadcrumb" data-i18n-aria-label="breadcrumb.label"></nav>
                 <form class="fmSearch" role="search">
                     <label class="fmField">
-                        <span class="fmHidden">Search in this folder</span>
-                        <input type="search" class="fmSearchInput" placeholder="Search in this folder" maxlength="255" autocomplete="off" disabled />
+                        <span class="fmHidden" data-i18n="search.inFolder">Search in this folder</span>
+                        <input type="search" class="fmSearchInput" placeholder="Search in this folder" data-i18n-placeholder="search.inFolder" maxlength="255" autocomplete="off" disabled />
                     </label>
                     <button is="emby-button" type="submit" class="raised fmSearchButton" disabled>
-                        <span>Search</span>
+                        <span data-i18n="search.submit">Search</span>
                     </button>
                 </form>
             </div>
             <div class="fmToolbar">
-                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmUp" title="Up" aria-label="Up" disabled>
+                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmUp" title="Up" aria-label="Up" data-i18n-title="common.up" data-i18n-aria-label="common.up" disabled>
                     <span class="material-icons arrow_upward" aria-hidden="true"></span>
                 </button>
-                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmRefresh" title="Refresh" aria-label="Refresh">
+                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmRefresh" title="Refresh" aria-label="Refresh" data-i18n-title="toolbar.refresh" data-i18n-aria-label="toolbar.refresh">
                     <span class="material-icons refresh" aria-hidden="true"></span>
                 </button>
                 <button is="emby-button" type="button" class="raised fmUploadButton" disabled>
                     <span class="material-icons file_upload" aria-hidden="true"></span>
-                    <span>Upload</span>
+                    <span data-i18n="toolbar.uploadFiles">Upload files</span>
+                </button>
+                <button is="emby-button" type="button" class="raised fmUploadFolderButton" disabled>
+                    <span class="material-icons drive_folder_upload" aria-hidden="true"></span>
+                    <span data-i18n="toolbar.uploadFolder">Upload folder</span>
                 </button>
                 <button is="emby-button" type="button" class="raised fmNewFolder" disabled>
                     <span class="material-icons create_new_folder" aria-hidden="true"></span>
-                    <span>New folder</span>
+                    <span data-i18n="toolbar.newFolder">New folder</span>
                 </button>
                 <input type="file" class="fmFileInput" multiple hidden />
+                <input type="file" class="fmFolderInput" webkitdirectory hidden />
                 <button is="emby-button" type="button" class="raised fmEmptyTrash" hidden disabled>
                     <span class="material-icons delete_forever" aria-hidden="true"></span>
-                    <span>Empty trash</span>
+                    <span data-i18n="trash.empty">Empty trash</span>
                 </button>
                 <span class="fmSpacer"></span>
                 <div class="fmToolGroup fmSortGroup">
                     <label class="fmSortLabel">
-                        <span>Sort by</span>
+                        <span data-i18n="sort.by">Sort by</span>
                         <select class="fmSortSelect">
-                            <option value="name">Name</option>
-                            <option value="size">Size</option>
-                            <option value="modified">Modified</option>
+                            <option value="name" data-i18n="common.name">Name</option>
+                            <option value="size" data-i18n="common.size">Size</option>
+                            <option value="modified" data-i18n="common.modified">Modified</option>
                         </select>
                     </label>
-                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmSortDirection" title="Sort direction: ascending" aria-label="Sort direction: ascending">
+                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmSortDirection" title="Sort direction: ascending" aria-label="Sort direction: ascending" data-i18n-title="sort.ascending" data-i18n-aria-label="sort.ascending">
                         <span class="material-icons arrow_upward" aria-hidden="true"></span>
                     </button>
                 </div>
-                <div class="fmToolGroup fmViewSwitch" role="group" aria-label="View">
-                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmViewList" title="List view" aria-label="List view" aria-pressed="true">
+                <div class="fmToolGroup fmViewSwitch" role="group" aria-label="View" data-i18n-aria-label="toolbar.view">
+                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmViewList" title="List view" aria-label="List view" data-i18n-title="toolbar.listView" data-i18n-aria-label="toolbar.listView" aria-pressed="true">
                         <span class="material-icons view_list" aria-hidden="true"></span>
                     </button>
-                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmViewGrid" title="Grid view" aria-label="Grid view" aria-pressed="false">
+                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmViewGrid" title="Grid view" aria-label="Grid view" data-i18n-title="toolbar.gridView" data-i18n-aria-label="toolbar.gridView" aria-pressed="false">
                         <span class="material-icons view_module" aria-hidden="true"></span>
                     </button>
                 </div>
-                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmDetailsToggle" title="Details" aria-label="Details" aria-pressed="false">
+                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmDetailsToggle" title="Details" aria-label="Details" data-i18n-title="toolbar.details" data-i18n-aria-label="toolbar.details" aria-pressed="false">
                     <span class="material-icons info" aria-hidden="true"></span>
                 </button>
-                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmScan" title="Scan libraries" aria-label="Scan libraries">
+                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmScan" title="Scan libraries" aria-label="Scan libraries" data-i18n-title="toolbar.scan" data-i18n-aria-label="toolbar.scan">
                     <span class="material-icons sync" aria-hidden="true"></span>
                 </button>
-                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmTrashToggle" title="Trash" aria-label="Trash" disabled>
+                <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmTrashToggle" title="Trash" aria-label="Trash" data-i18n-title="toolbar.trash" data-i18n-aria-label="toolbar.trash" disabled>
                     <span class="material-icons delete" aria-hidden="true"></span>
                 </button>
             </div>
@@ -226,37 +233,38 @@
             <p class="fmNotice" role="status"></p>
             <div class="fmUploadPanel" hidden>
                 <p class="fmUploadText" role="status"></p>
-                <progress class="fmUploadProgress" max="1" value="0" aria-label="Upload progress"></progress>
+                <progress class="fmUploadProgress" max="1" value="0" aria-label="Upload progress" data-i18n-aria-label="upload.progress"></progress>
                 <button is="emby-button" type="button" class="raised fmUploadCancel">
-                    <span>Cancel</span>
+                    <span data-i18n="common.cancel">Cancel</span>
                 </button>
             </div>
+            <div class="fmOperations"></div>
             <div class="fmNoRoots" hidden>
                 <p class="fmNoRootsMessage"></p>
                 <button is="emby-button" type="button" class="raised button-submit fmSettings">
-                    <span>Open settings</span>
+                    <span data-i18n="roots.openSettings">Open settings</span>
                 </button>
             </div>
             <div class="fmSearchHeader" hidden>
                 <h3 class="fmSearchTitle"></h3>
                 <button is="emby-button" type="button" class="raised fmSearchClear">
-                    <span>Clear search</span>
+                    <span data-i18n="search.clear">Clear search</span>
                 </button>
                 <p class="fmSearchNote" role="status"></p>
             </div>
-            <div class="fmSelectionBar" role="region" aria-label="Selection" hidden>
+            <div class="fmSelectionBar" role="region" aria-label="Selection" data-i18n-aria-label="selection.label" hidden>
                 <span class="fmSelectionText"></span>
                 <button is="emby-button" type="button" class="raised fmSelectionMove">
-                    <span>Move</span>
+                    <span data-i18n="common.move">Move</span>
                 </button>
                 <button is="emby-button" type="button" class="raised fmSelectionCopy">
-                    <span>Copy</span>
+                    <span data-i18n="common.copy">Copy</span>
                 </button>
                 <button is="emby-button" type="button" class="raised fmSelectionDelete">
-                    <span>Delete</span>
+                    <span data-i18n="common.delete">Delete</span>
                 </button>
                 <button is="emby-button" type="button" class="raised fmSelectionClear">
-                    <span>Clear selection</span>
+                    <span data-i18n="selection.clear">Clear selection</span>
                 </button>
             </div>
             <p class="fmHidden fmSelectionStatus" role="status"></p>
@@ -266,32 +274,32 @@
                     <table class="fmTable fmFiles" hidden>
                         <thead>
                             <tr>
-                                <th scope="col" class="fmColSelect"><input type="checkbox" class="fmSelectAll" aria-label="Select all" /></th>
-                                <th scope="col" data-sort="name" aria-sort="ascending"><button type="button" class="fmPlainButton">Name</button></th>
-                                <th scope="col" class="fmLocationColumn" hidden>Location</th>
-                                <th scope="col" data-sort="size" class="fmColSize"><button type="button" class="fmPlainButton">Size</button></th>
-                                <th scope="col" data-sort="modified" class="fmColModified fmModified"><button type="button" class="fmPlainButton">Modified</button></th>
-                                <th scope="col" class="fmColActions"><span class="fmHidden">Actions</span></th>
+                                <th scope="col" class="fmColSelect"><input type="checkbox" class="fmSelectAll" aria-label="Select all" data-i18n-aria-label="selection.all" /></th>
+                                <th scope="col" data-sort="name" aria-sort="ascending"><button type="button" class="fmPlainButton" data-i18n="common.name">Name</button></th>
+                                <th scope="col" class="fmLocationColumn" hidden data-i18n="common.location">Location</th>
+                                <th scope="col" data-sort="size" class="fmColSize"><button type="button" class="fmPlainButton" data-i18n="common.size">Size</button></th>
+                                <th scope="col" data-sort="modified" class="fmColModified fmModified"><button type="button" class="fmPlainButton" data-i18n="common.modified">Modified</button></th>
+                                <th scope="col" class="fmColActions"><span class="fmHidden" data-i18n="table.actions">Actions</span></th>
                             </tr>
                         </thead>
                         <tbody></tbody>
                     </table>
-                    <ul class="fmGrid" aria-label="Files and folders" hidden></ul>
+                    <ul class="fmGrid" aria-label="Files and folders" data-i18n-aria-label="grid.label" hidden></ul>
                     <p class="fmTrashNote fieldDescription" hidden></p>
                     <table class="fmTable fmTrash" hidden>
                         <thead>
                             <tr>
-                                <th scope="col">Name</th>
-                                <th scope="col">Original location</th>
-                                <th scope="col" class="fmColSize fmNarrowHidden">Size</th>
-                                <th scope="col" class="fmColModified fmNarrowHidden">Deleted</th>
-                                <th scope="col" class="fmColActions"><span class="fmHidden">Actions</span></th>
+                                <th scope="col" data-i18n="common.name">Name</th>
+                                <th scope="col" data-i18n="trash.originalLocation">Original location</th>
+                                <th scope="col" class="fmColSize fmNarrowHidden" data-i18n="common.size">Size</th>
+                                <th scope="col" class="fmColModified fmNarrowHidden" data-i18n="trash.deleted">Deleted</th>
+                                <th scope="col" class="fmColActions"><span class="fmHidden" data-i18n="table.actions">Actions</span></th>
                             </tr>
                         </thead>
                         <tbody></tbody>
                     </table>
                 </div>
-                <aside class="fmDetails" aria-label="Details" hidden></aside>
+                <aside class="fmDetails" aria-label="Details" data-i18n-aria-label="toolbar.details" hidden></aside>
             </div>
             <div class="fmStatusBar">
                 <span class="fmCount"></span>

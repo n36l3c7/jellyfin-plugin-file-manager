@@ -52,4 +52,7 @@ public enum FileManagerError
 
     /// <summary>The file was changed by someone else since the client read it.</summary>
     Modified,
+
+    /// <summary>The operation was cancelled by a client.</summary>
+    Cancelled,
 }
