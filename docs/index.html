@@ -26,32 +26,35 @@
   <main class="wrap">
     <h1>Jellyfin File Manager</h1>
 
-    <p>File Manager is a Jellyfin plugin that adds a <strong>File Manager</strong> page to the administrator Dashboard. It lets you browse and download files in folders that you choose on the server.</p>
+    <p>File Manager is a Jellyfin plugin that adds a <strong>File Manager</strong> page to the administrator Dashboard. It lets you browse, download, create, move, copy, upload and delete files in folders that you choose on the server.</p>
 
     <h2>Who it is for</h2>
-    <p>Jellyfin server administrators who want to inspect or retrieve files in their media folders without shell access.</p>
+    <p>Jellyfin server administrators who want to manage files in their media folders without shell access.</p>
 
     <h2>Current version</h2>
-    <p>Version 0.1.0 is <strong>read-only</strong>. You can browse configured folders and download files. Only administrators can use the page.</p>
+    <p>Version 0.2.0 adds file management to the read-only browser of 0.1.0. Only administrators can use the page.</p>
 
-    <h2>Features in 0.1.0</h2>
+    <h2>Features in 0.2.0</h2>
     <ul>
       <li>Breadcrumb navigation through configured root folders.</li>
       <li>Sorting by name, size or modification date, with folders first.</li>
       <li>Hidden files are shown.</li>
       <li>File download through short-lived tickets.</li>
-      <li>Read-only JSON API under <code>/FileManager</code>.</li>
+      <li>Create folders, rename, move and copy files and folders, including between roots.</li>
+      <li>Upload files from the browser, with progress, cancel and an optional size limit.</li>
+      <li>Delete to a per-root trash, with restore, permanent delete and empty trash.</li>
+      <li>Name conflicts never overwrite: choose <strong>Keep both</strong> to pick a free name.</li>
+      <li>JSON API under <code>/FileManager</code>.</li>
     </ul>
 
     <h2>Roadmap</h2>
     <ul>
-      <li><strong>0.2.0</strong>: create folder, rename, move, copy, upload, trash with restore.</li>
       <li><strong>0.3.0</strong>: media preview and text editor.</li>
       <li><strong>0.4.0</strong>: recursive search, zip and unzip, library scan trigger.</li>
       <li><strong>0.5.0</strong>: installable plugin repository manifest and release automation.</li>
     </ul>
 
-    <p class="note">Features in the roadmap are not available in version 0.1.0.</p>
+    <p class="note">Features in the roadmap are not available in version 0.2.0.</p>
 
     <h2>Source and license</h2>
     <p>The source code is on <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">GitHub</a>. The project is licensed under GPL-3.0-only.</p>
@@ -59,7 +62,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.2.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

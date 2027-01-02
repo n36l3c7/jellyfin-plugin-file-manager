@@ -31,6 +31,33 @@
     <h2>Unreleased</h2>
     <p>No unreleased changes.</p>
 
+    <h2>0.2.0 - 2027-01-02</h2>
+    <h3>Added</h3>
+    <ul>
+      <li>Create folders, rename, move and copy files and folders, including between root folders, from a per-row actions menu.</li>
+      <li>Upload files from the browser with a button or drag and drop. Uploads are streamed to disk, show progress and can be cancelled. An optional size limit applies.</li>
+      <li>Delete to a per-root trash, kept in a <code>.trash</code> folder inside each root, with a trash view to restore items, delete them permanently or empty the trash. The delete dialog offers a "Delete permanently" option.</li>
+      <li>Scheduled task "Purge file manager trash", run daily, that removes trash items older than the retention period.</li>
+      <li>Name conflicts are never resolved by overwriting. An operation that would overwrite fails with a conflict, and the interface offers "Keep both", which picks a free name such as <code>name (1).ext</code>.</li>
+      <li>Settings "Trash retention (days)" (<code>TrashRetentionDays</code>, default 30) and "Maximum upload size (MiB)" (<code>MaxUploadSizeMiB</code>, default 0 for no limit).</li>
+      <li>Administrator-only HTTP API endpoints for folder creation, rename, move, copy, upload, and trash listing, restore and deletion.</li>
+      <li>Error codes <code>AlreadyExists</code>, <code>TooLarge</code>, <code>InvalidName</code>, <code>TrashUnavailable</code> and <code>IoError</code>.</li>
+    </ul>
+
+    <h3>Changed</h3>
+    <ul>
+      <li>Downloads and every read or write verify the real location of the opened file, so a folder replaced by a symbolic link during a request cannot redirect it outside the root.</li>
+      <li>A symbolic link whose target is outside the root is listed as a plain entry without size.</li>
+      <li>The <code>.trash</code> folder of a root is hidden from listings and cannot be addressed directly.</li>
+    </ul>
+
+    <h3>Security</h3>
+    <ul>
+      <li>Rename, move and delete act on a symbolic link itself, never on its target. Recursive copy and delete never follow links; links inside a copied folder are skipped and reported.</li>
+      <li>New names are validated: separators, control characters, trailing dots or spaces, and Windows device names are rejected.</li>
+      <li>The number of live download tickets is capped.</li>
+    </ul>
+
     <h2>0.1.0 - 2027-01-01</h2>
     <h3>Added</h3>
     <ul>
@@ -46,7 +73,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.2.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

@@ -27,7 +27,7 @@
     <h1>Configuration</h1>
 
     <h2>Root folders</h2>
-    <p>Roots are configured in <strong>Dashboard → Plugins → File Manager</strong>. Each root is a folder that the page can browse and download from. Nothing outside the configured roots is reachable.</p>
+    <p>Roots are configured in <strong>Dashboard → Plugins → File Manager</strong>. Each root is a folder that the page can browse, download from and change. Nothing outside the configured roots is reachable.</p>
 
     <table>
       <thead>
@@ -52,6 +52,33 @@
       </tbody>
     </table>
 
+    <h2>General settings</h2>
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Setting</th>
+          <th scope="col">Default</th>
+          <th scope="col">Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Trash retention (days) <code>TrashRetentionDays</code></th>
+          <td><code>30</code></td>
+          <td>How long trash items are kept. The daily scheduled task <strong>Purge file manager trash</strong> removes items older than this. <code>0</code> keeps items until they are removed manually.</td>
+        </tr>
+        <tr>
+          <th scope="row">Maximum upload size (MiB) <code>MaxUploadSizeMiB</code></th>
+          <td><code>0</code></td>
+          <td>Largest file accepted by an upload. <code>0</code> means no limit.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>Trash</h2>
+    <p>Each root keeps its trash in a <code>.trash</code> folder inside the root. The folder is hidden from listings and cannot be addressed directly. Because the trash is on the same file system, deleting is instant and needs no extra space.</p>
+    <p>An item on a different file system than its root, such as a mount point inside the root, cannot be moved to the trash and must be deleted permanently.</p>
+
     <h2>Stored settings</h2>
     <p>Settings are stored in:</p>
     <pre><code>&lt;jellyfin config dir&gt;/plugins/configurations/Jellyfin.Plugin.FileManager.xml</code></pre>
@@ -66,23 +93,26 @@
       &lt;Path&gt;/media&lt;/Path&gt;
     &lt;/RootFolder&gt;
   &lt;/Roots&gt;
+  &lt;TrashRetentionDays&gt;30&lt;/TrashRetentionDays&gt;
+  &lt;MaxUploadSizeMiB&gt;0&lt;/MaxUploadSizeMiB&gt;
 &lt;/PluginConfiguration&gt;</code></pre>
 
     <p>The <code>Id</code> value is an example; the settings page generates the real one.</p>
 
     <h2>Path rules</h2>
     <ul>
-      <li>Use an absolute path. The folder must exist and be readable by the Jellyfin server process.</li>
-      <li>Under Docker, mount the folder into the container and configure the path inside the container. Read-only mounts are sufficient for version 0.1.0.</li>
+      <li>Use an absolute path. The folder must exist and be readable and writable by the Jellyfin server process.</li>
+      <li>Under Docker, mount the folder into the container and configure the path inside the container. Use a read-write mount for the file management features. A read-only mount (<code>:ro</code>) allows browsing and downloads only.</li>
       <li>Hard links and bind mounts inside a root cannot be told apart from ordinary files. A symbolic link that cannot be read is refused rather than followed.</li>
+      <li>Roots should not be writable by untrusted programs, because rename, move and delete rely on checks made immediately before the operation.</li>
     </ul>
 
-    <p class="note">Only administrators can change roots and use the File Manager page.</p>
+    <p class="note">Only administrators can change roots, change settings and use the File Manager page.</p>
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.2.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

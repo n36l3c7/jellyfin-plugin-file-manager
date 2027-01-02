@@ -3,6 +3,7 @@ using Jellyfin.Plugin.FileManager.Services;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Jellyfin.Plugin.FileManager;
 
@@ -15,7 +16,11 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
         serviceCollection.AddSingleton<IRootProvider, PluginRootProvider>();
+        serviceCollection.AddSingleton<IPluginSettings, PluginSettings>();
+        serviceCollection.TryAddSingleton(TimeProvider.System);
         serviceCollection.AddSingleton<FileBrowserService>();
+        serviceCollection.AddSingleton<TrashService>();
+        serviceCollection.AddSingleton<FileOperationsService>();
         serviceCollection.AddSingleton(_ => new DownloadTicketStore(TimeProvider.System));
     }
 }

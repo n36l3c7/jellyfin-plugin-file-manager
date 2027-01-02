@@ -27,6 +27,14 @@
                         <span>Add folder</span>
                     </button>
                 </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" class="fmRetention" min="0" step="1" inputmode="numeric" label="Trash retention (days)" aria-label="Trash retention (days)" aria-describedby="fmRetentionHelp" />
+                    <div class="fieldDescription" id="fmRetentionHelp">0 keeps deleted items until you remove them</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="number" class="fmMaxUpload" min="0" step="1" inputmode="numeric" label="Maximum upload size (MiB)" aria-label="Maximum upload size (MiB)" aria-describedby="fmMaxUploadHelp" />
+                    <div class="fieldDescription" id="fmMaxUploadHelp">0 means no limit</div>
+                </div>
                 <div>
                     <button is="emby-button" type="submit" class="raised button-submit block fmSave" disabled>
                         <span>Save</span>

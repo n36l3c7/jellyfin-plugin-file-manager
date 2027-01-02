@@ -15,4 +15,15 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "Required by the XML configuration serializer.")]
     public RootFolder[] Roots { get; set; } = Array.Empty<RootFolder>();
+
+    /// <summary>
+    /// Gets or sets how many days deleted items stay in the trash before they are
+    /// purged. Zero keeps them forever.
+    /// </summary>
+    public int TrashRetentionDays { get; set; } = 30;
+
+    /// <summary>
+    /// Gets or sets the largest accepted upload in MiB. Zero means no limit.
+    /// </summary>
+    public int MaxUploadSizeMiB { get; set; }
 }

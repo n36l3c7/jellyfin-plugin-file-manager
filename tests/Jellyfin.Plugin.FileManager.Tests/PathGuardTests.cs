@@ -34,6 +34,7 @@ public sealed class PathGuardTests : IDisposable
         Assert.Equal("media", resolved.RootId);
         Assert.Equal(string.Empty, resolved.RelativePath);
         Assert.Equal(_rootPath, resolved.FullPath);
+        Assert.Equal(_rootPath, resolved.RealRoot);
     }
 
     [Theory]
@@ -275,6 +276,167 @@ public sealed class PathGuardTests : IDisposable
     public void IsWithin_SiblingOrParent_IsFalse(string root, string path)
     {
         Assert.False(PathGuard.IsWithin(Absolute(root), Absolute(path)));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("/")]
+    public void ResolveEntry_Root_Throws(string? relativePath)
+    {
+        AssertEntryRejected(relativePath, FileManagerError.InvalidPath);
+    }
+
+    [Fact]
+    public void ResolveEntry_LinkAsLastSegment_IsNotFollowed()
+    {
+        var link = Path.Combine(_rootPath, "link");
+        Links.Directory(link, _temp.CreateDirectory("outside"));
+
+        Assert.Equal(link, PathGuard.ResolveEntry(_root, "link").FullPath);
+    }
+
+    [Fact]
+    public void ResolveEntry_ParentLinkInsideRoot_IsFollowed()
+    {
+        var real = _temp.CreateDirectory("root", "real");
+        Links.Directory(Path.Combine(_rootPath, "link"), real);
+
+        Assert.Equal(Path.Combine(real, "file"), PathGuard.ResolveEntry(_root, "link/file").FullPath);
+    }
+
+    [Fact]
+    public void ResolveEntry_ParentLinkOutsideRoot_Throws()
+    {
+        _temp.CreateFile("outside/file");
+        Links.Directory(Path.Combine(_rootPath, "link"), _temp.Combine("outside"));
+
+        AssertEntryRejected("link/file", FileManagerError.OutsideRoot);
+    }
+
+    [Theory]
+    [InlineData(".trash")]
+    [InlineData("/.trash/")]
+    [InlineData(".trash/a/content")]
+    public void Resolve_Trash_Throws(string relativePath)
+    {
+        AssertRejected(_root, relativePath, FileManagerError.InvalidPath);
+        AssertEntryRejected(relativePath, FileManagerError.InvalidPath);
+    }
+
+    [Fact]
+    public void TrashName_IsReservedInAnyCase()
+    {
+        AssertRejected(_root, ".TRASH/a", FileManagerError.InvalidPath);
+        AssertEntryRejected(".Trash", FileManagerError.InvalidPath);
+        Assert.Throws<FileManagerException>(() => PathGuard.ValidateName(".Trash", atRootLevel: true));
+    }
+
+    [Fact]
+    public void Resolve_TrashNameBelowTheRootLevel_IsAllowed()
+    {
+        Assert.Equal("dir/.trash", PathGuard.Resolve(_root, "dir/.trash").RelativePath);
+    }
+
+    [Fact]
+    public void Resolve_LinkToTrash_ThrowsButTheLinkItselfCanBeChanged()
+    {
+        Links.Directory(Path.Combine(_rootPath, "link"), _temp.CreateDirectory("root", ".trash"));
+
+        AssertRejected(_root, "link", FileManagerError.InvalidPath);
+        AssertEntryRejected("link/item", FileManagerError.InvalidPath);
+        Assert.Equal("link", PathGuard.ResolveEntry(_root, "link").RelativePath);
+    }
+
+    [Fact]
+    public void Resolve_TrashThroughLinkToRoot_Throws()
+    {
+        Links.Directory(Path.Combine(_rootPath, "self"), _rootPath);
+
+        AssertRejected(_root, "self/.trash", FileManagerError.InvalidPath);
+        AssertEntryRejected("self/.trash", FileManagerError.InvalidPath);
+    }
+
+    [Theory]
+    [InlineData("dir./file")]
+    [InlineData("dir /file")]
+    [InlineData("nul")]
+    [InlineData("dir/COM1.txt")]
+    public void Resolve_WindowsAlias_ThrowsOnWindowsOnly(string relativePath)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            AssertRejected(_root, relativePath, FileManagerError.InvalidPath);
+        }
+        else
+        {
+            Assert.Equal(relativePath, PathGuard.Resolve(_root, relativePath).RelativePath);
+        }
+    }
+
+    [Theory]
+    [InlineData("file.txt")]
+    [InlineData(".hidden")]
+    [InlineData("CONSOLE")]
+    [InlineData("COM10")]
+    [InlineData("COM0")]
+    [InlineData("nul-file.txt")]
+    [InlineData("a file (1).tar.gz")]
+    [InlineData("\u00E8\u65E5\u672C")]
+    public void ValidateName_Allowed(string name)
+    {
+        PathGuard.ValidateName(name, atRootLevel: true);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("a/b")]
+    [InlineData("a\\b")]
+    [InlineData("a\0")]
+    [InlineData("a\nb")]
+    [InlineData("a\u007F")]
+    [InlineData("name.")]
+    [InlineData("name ")]
+    [InlineData("CON")]
+    [InlineData("con.txt")]
+    [InlineData("Aux .txt")]
+    [InlineData("nul.tar.gz")]
+    [InlineData("PRN")]
+    [InlineData("com1")]
+    [InlineData("LPT9.log")]
+    public void ValidateName_Rejected(string? name)
+    {
+        var exception = Assert.Throws<FileManagerException>(() => PathGuard.ValidateName(name));
+
+        Assert.Equal(FileManagerError.InvalidName, exception.Error);
+    }
+
+    [Fact]
+    public void ValidateName_Length_IsLimited()
+    {
+        PathGuard.ValidateName(new string('a', 255));
+
+        Assert.Throws<FileManagerException>(() => PathGuard.ValidateName(new string('a', 256)));
+    }
+
+    [Fact]
+    public void ValidateName_Trash_IsReservedAtRootLevelOnly()
+    {
+        PathGuard.ValidateName(".trash");
+
+        var exception = Assert.Throws<FileManagerException>(() => PathGuard.ValidateName(".trash", atRootLevel: true));
+        Assert.Equal(FileManagerError.InvalidName, exception.Error);
+    }
+
+    private void AssertEntryRejected(string? relativePath, FileManagerError expected)
+    {
+        var exception = Assert.Throws<FileManagerException>(() => PathGuard.ResolveEntry(_root, relativePath));
+
+        Assert.Equal(expected, exception.Error);
     }
 
     private static void AssertRejected(RootFolder root, string? relativePath, FileManagerError expected)

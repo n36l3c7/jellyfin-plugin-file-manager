@@ -28,7 +28,10 @@
 
     <p>The plugin exposes a JSON API under the base path <code>/FileManager</code>. Property names use PascalCase. Unless stated otherwise, an administrator session is required.</p>
 
-    <h2>Endpoints</h2>
+    <h2>Paths</h2>
+    <p>Every <code>path</code> value is relative to the root, uses forward slashes, and may be empty for the root folder. Absolute paths are never accepted.</p>
+
+    <h2>Read endpoints</h2>
 
     <h3><code>GET /FileManager/Roots</code></h3>
     <p>Lists the configured roots.</p>
@@ -38,13 +41,14 @@
 ]</code></pre>
 
     <h3><code>GET /FileManager/Items?rootId=&amp;path=</code></h3>
-    <p>Lists the entries of a folder. <code>rootId</code> is the root <code>Id</code>. <code>path</code> is relative to the root, uses forward slashes, and may be empty for the root folder.</p>
+    <p>Lists the entries of a folder. <code>rootId</code> is the root <code>Id</code>. <code>path</code> is the folder relative to the root.</p>
     <p>Response object:</p>
     <ul>
       <li><code>RootId</code>: the root identifier.</li>
       <li><code>Path</code>: the folder path relative to the root.</li>
-      <li><code>Entries</code>: an array of objects with <code>Name</code>, <code>Path</code>, <code>IsDirectory</code>, <code>IsLink</code>, <code>Size</code> (bytes, or null for folders and unreadable entries) and <code>Modified</code> (UTC).</li>
+      <li><code>Entries</code>: an array of objects with <code>Name</code>, <code>Path</code>, <code>IsDirectory</code>, <code>IsLink</code>, <code>Size</code> (bytes, or null for folders, unreadable entries and links whose target is outside the root) and <code>Modified</code> (UTC).</li>
     </ul>
+    <p>The <code>.trash</code> folder is never listed.</p>
     <pre><code>{
   "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f",
   "Path": "films",
@@ -53,10 +57,72 @@
   ]
 }</code></pre>
 
+    <h2>Change endpoints</h2>
+    <p>All endpoints in this section require an administrator session.</p>
+
+    <h3><code>POST /FileManager/Folders</code></h3>
+    <p>Creates a folder.</p>
+    <pre><code>{ "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Path": "films", "Name": "Documentaries" }</code></pre>
+    <p>Response: the new folder as a <code>FileEntry</code> object.</p>
+
+    <h3><code>POST /FileManager/Items/Rename</code></h3>
+    <p>Renames a file or folder. A symbolic link is renamed itself, never its target.</p>
+    <pre><code>{ "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Path": "films/Example.mkv", "NewName": "Example (2027).mkv" }</code></pre>
+    <p>Response: the renamed item as a <code>FileEntry</code> object.</p>
+
+    <h3><code>POST /FileManager/Items/Move</code></h3>
+    <p>Moves a file or folder, within a root or to another root. A symbolic link is moved itself, never its target.</p>
+    <pre><code>{
+  "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f",
+  "Path": "films/Example.mkv",
+  "DestinationRootId": "7a1b2c3d4e5f60718293a4b5c6d7e8f9",
+  "DestinationPath": "archive",
+  "KeepBoth": false
+}</code></pre>
+    <p>Response: an object with <code>Entry</code> (the moved item as a <code>FileEntry</code>) and <code>SkippedLinks</code> (the number of symbolic links that were skipped; always 0 for a move). Moving a folder that contains symbolic links to another file system is refused with <code>InvalidPath</code>: copy it instead.</p>
+
+    <h3><code>POST /FileManager/Items/Copy</code></h3>
+    <p>Copies a file or folder, within a root or to another root. The body has the same fields as Move. Copying a folder never follows symbolic links: links inside it are skipped and counted in <code>SkippedLinks</code>.</p>
+    <pre><code>{
+  "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f",
+  "Path": "films/Example.mkv",
+  "DestinationRootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f",
+  "DestinationPath": "backup",
+  "KeepBoth": true
+}</code></pre>
+    <p>Response: an object with <code>Entry</code> and <code>SkippedLinks</code>, as for Move.</p>
+
+    <h3><code>DELETE /FileManager/Items?rootId=&amp;path=&amp;permanent=false</code></h3>
+    <p>Deletes a file or folder. With <code>permanent=false</code> (the default) the item is moved to the trash of its root. With <code>permanent=true</code> it is removed immediately. A symbolic link is deleted itself, never its target. Response: <code>204 No Content</code>.</p>
+
+    <h3><code>POST /FileManager/Uploads?rootId=&amp;path=&amp;name=&amp;keepBoth=false</code></h3>
+    <p>Uploads a file into the folder <code>path</code>. The request body is the raw file bytes, sent with <code>Content-Type: application/octet-stream</code>. The body is streamed to disk. If <code>MaxUploadSizeMiB</code> is set, larger bodies are refused with <code>TooLarge</code>.</p>
+    <p>Response: the new file as a <code>FileEntry</code> object.</p>
+
+    <h2>Trash endpoints</h2>
+    <p>All endpoints in this section require an administrator session.</p>
+
+    <h3><code>GET /FileManager/Trash?rootId=</code></h3>
+    <p>Lists the items in the trash of a root. Response: an array of objects with <code>Id</code>, <code>Name</code>, <code>OriginalPath</code>, <code>IsDirectory</code>, <code>Size</code> and <code>Deleted</code> (UTC time the item was moved to the trash).</p>
+    <pre><code>[
+  { "Id": "5c1e2d3f4a5b6c7d8e9f0a1b2c3d4e5f", "Name": "Example.mkv", "OriginalPath": "films/Example.mkv", "IsDirectory": false, "Size": 1048576, "Deleted": "2027-01-02T09:00:00Z" }
+]</code></pre>
+
+    <h3><code>POST /FileManager/Trash/{id}/Restore?rootId=&amp;keepBoth=false</code></h3>
+    <p>Restores a trash item to its original location. If that location is taken, the request fails with <code>AlreadyExists</code> unless <code>keepBoth=true</code>, which restores under a free name. Response: the restored item as a <code>FileEntry</code> object.</p>
+
+    <h3><code>DELETE /FileManager/Trash/{id}?rootId=</code></h3>
+    <p>Deletes one trash item permanently. Response: <code>204 No Content</code>.</p>
+
+    <h3><code>DELETE /FileManager/Trash?rootId=</code></h3>
+    <p>Empties the trash of a root permanently. Response: <code>204 No Content</code>.</p>
+
+    <h2>Download endpoints</h2>
+
     <h3><code>POST /FileManager/DownloadTickets</code></h3>
     <p>Creates a single-file download ticket. The request body names a file:</p>
     <pre><code>{ "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Path": "films/Example.mkv" }</code></pre>
-    <p>Response: <code>Ticket</code> (random string) and <code>Expires</code> (UTC time, two minutes after creation).</p>
+    <p>Response: <code>Ticket</code> (random string) and <code>Expires</code> (UTC time, two minutes after creation). The number of live tickets is capped.</p>
 
     <h3><code>GET /FileManager/Downloads/{ticket}</code></h3>
     <p>Returns the file bytes. No session is needed: the ticket is the credential. The ticket is valid for two minutes and for one file. The endpoint supports HTTP <code>Range</code> requests.</p>
@@ -79,15 +145,20 @@
         <tr><td><code>AccessDenied</code></td><td>403</td><td>The server process is not allowed to access the path.</td></tr>
         <tr><td><code>RootUnavailable</code></td><td>409</td><td>The root is configured but its folder is missing or not absolute.</td></tr>
         <tr><td><code>InvalidPath</code></td><td>400</td><td>The relative path is malformed, for example it contains <code>.</code> or <code>..</code> segments.</td></tr>
+        <tr><td><code>InvalidName</code></td><td>400</td><td>The new name contains a separator or control character, ends with a dot or space, or is a Windows device name.</td></tr>
         <tr><td><code>NotADirectory</code></td><td>400</td><td>A folder was expected but the path is a file.</td></tr>
         <tr><td><code>NotAFile</code></td><td>400</td><td>A file was expected but the path is a folder.</td></tr>
+        <tr><td><code>AlreadyExists</code></td><td>409</td><td>An item with the target name already exists. Retry with <code>KeepBoth</code> or <code>keepBoth=true</code> to use a free name.</td></tr>
+        <tr><td><code>TooLarge</code></td><td>413</td><td>The upload exceeds the maximum upload size.</td></tr>
+        <tr><td><code>TrashUnavailable</code></td><td>409</td><td>The trash of the root cannot be used, for example because the item is on a different file system than its root.</td></tr>
+        <tr><td><code>IoError</code></td><td>409</td><td>The file system reported an error during the operation.</td></tr>
       </tbody>
     </table>
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.2.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

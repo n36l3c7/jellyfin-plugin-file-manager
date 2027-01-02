@@ -3,7 +3,7 @@
 A Jellyfin plugin that adds a file browser for administrators to the Dashboard.
 
 [![CI](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml)
-![Version 0.1.0](https://img.shields.io/badge/version-0.1.0-blue)
+![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-blue)
 ![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 Documentation site: <https://n36l3c7.github.io/jellyfin-plugin-file-manager/>
@@ -15,11 +15,14 @@ File Manager adds a **File Manager** page to the administrator Dashboard side me
 - browse those folders with breadcrumbs,
 - sort entries by name, size or modification date (folders always come first),
 - see hidden files,
-- download files.
+- download files,
+- create folders, rename, move and copy files and folders, including between roots,
+- upload files from the browser, with progress, cancel and an optional size limit,
+- delete items to a per-root trash, then restore them, delete them permanently or empty the trash.
 
-Version 0.1.0 is **read-only**. Creating, renaming, moving, copying, uploading, deleting and editing are planned for later releases; see the [roadmap](#roadmap).
+Names that already exist are never overwritten. When a name is taken, the operation fails with a conflict, and you can choose **Keep both** to pick a free name such as `name (1).ext`.
 
-It is intended for Jellyfin server administrators who want to inspect or retrieve files stored in their media library folders without shell access.
+It is intended for Jellyfin server administrators who want to manage files stored in their media library folders without shell access.
 
 Only administrators can use the file manager.
 
@@ -30,7 +33,7 @@ Only administrators can use the file manager.
 
 ## Installation
 
-Manual installation for version 0.1.0:
+Manual installation for version 0.2.0:
 
 1. Build the plugin:
 
@@ -41,14 +44,16 @@ Manual installation for version 0.1.0:
 2. Copy `publish/Jellyfin.Plugin.FileManager.dll` into the plugin folder of your Jellyfin configuration directory:
 
    ```text
-   <jellyfin config dir>/plugins/FileManager_0.1.0.0/
+   <jellyfin config dir>/plugins/FileManager_0.2.0.0/
    ```
 
-   With Docker, the plugin folder is `/config/plugins/FileManager_0.1.0.0/` inside the container.
+   With Docker, the plugin folder is `/config/plugins/FileManager_0.2.0.0/` inside the container.
 
 3. Restart Jellyfin.
 4. Open **Dashboard → Plugins → File Manager** and add one or more root folders.
 5. Open **Dashboard → File Manager**.
+
+Upgrading from 0.1.0: replace the DLL in the plugin folder with the 0.2.0 build and restart Jellyfin. Root folders are kept in the plugin configuration file.
 
 ## Quickstart
 
@@ -58,14 +63,14 @@ The commands below build the plugin and install it into a Jellyfin instance runn
 git clone https://github.com/n36l3c7/jellyfin-plugin-file-manager.git
 cd jellyfin-plugin-file-manager
 dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish
-docker exec jellyfin mkdir -p /config/plugins/FileManager_0.1.0.0
-docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.1.0.0/
+docker exec jellyfin mkdir -p /config/plugins/FileManager_0.2.0.0
+docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.2.0.0/
 docker restart jellyfin
 ```
 
 Then, in Jellyfin, go to **Dashboard → Plugins → File Manager**, add a root folder, and open **Dashboard → File Manager**.
 
-The folder you add must exist inside the container. If your media is on the host, mount it into the container first, for example `-v /srv/media:/media:ro`, and then configure `/media` as the root path. Read-only mounts are sufficient for version 0.1.0.
+The folder you add must exist inside the container. If your media is on the host, mount it into the container first, for example `-v /srv/media:/media`, and then configure `/media` as the root path. A read-only mount (`:ro`) allows browsing and downloads only; create, rename, move, copy, upload and delete need a read-write mount.
 
 ## Configuration
 
@@ -76,6 +81,15 @@ Roots are managed in **Dashboard → Plugins → File Manager**. Each root has:
 | `Id`   | Stable identifier used by clients to address the root. Created by the settings page.        |
 | `Name` | Display name shown in the user interface.                                                     |
 | `Path` | Absolute path of the folder on the server. Under Docker, this is the path inside the container. |
+
+The plugin also has two general settings:
+
+| Setting                       | Default | Description                                                                 |
+|-------------------------------|---------|-----------------------------------------------------------------------------|
+| Trash retention (days)        | `30`    | How long trash items are kept before the daily purge task removes them. `0` keeps items until you delete them manually. |
+| Maximum upload size (MiB)     | `0`     | Largest file accepted by an upload. `0` means no limit.                     |
+
+Each root has its own trash in a `.trash` folder inside the root. Deleting is instant and needs no extra space. An item on a different file system than its root, such as a mount point inside the root, cannot be moved to the trash and must be deleted permanently.
 
 Settings are stored in `<jellyfin config dir>/plugins/configurations/Jellyfin.Plugin.FileManager.xml`. Example content:
 
@@ -89,6 +103,8 @@ Settings are stored in `<jellyfin config dir>/plugins/configurations/Jellyfin.Pl
       <Path>/media</Path>
     </RootFolder>
   </Roots>
+  <TrashRetentionDays>30</TrashRetentionDays>
+  <MaxUploadSizeMiB>0</MaxUploadSizeMiB>
 </PluginConfiguration>
 ```
 
@@ -99,33 +115,51 @@ The `Id` value shown above is an example; the settings page generates the real o
 - Nothing outside the configured roots is reachable.
 - The browser sends a root `Id` and a path relative to that root, never an absolute path.
 - Path segments `.` and `..` are rejected.
-- Symbolic links are followed only when their real target stays inside the same root.
-- Downloads use a random, single-file ticket valid for two minutes, so the session token never appears in a URL.
+- Symbolic links are followed only when their real target stays inside the same root. Rename, move and delete act on a link itself, never on its target. Recursive copy and delete never follow links; links inside a copied folder are skipped and reported.
+- Downloads and every read or write verify the real location of the opened file, so a folder replaced by a symbolic link during a request cannot redirect it outside the root.
+- New names are validated: separators, control characters, trailing dots or spaces, and Windows device names are rejected.
+- The `.trash` folder of a root is hidden from listings and cannot be addressed directly.
+- Downloads use a random, single-file ticket valid for two minutes, so the session token never appears in a URL. The number of live tickets is capped.
 - Access is limited to administrators.
 
-Known limitations: hard links and bind mounts inside a root cannot be told apart from ordinary files, and a symbolic link that cannot be read is refused rather than followed. The checks assume nothing else replaces folders with links while a request is running.
+Known limitations: hard links and bind mounts inside a root cannot be told apart from ordinary files, and a symbolic link that cannot be read is refused rather than followed. Rename, move and delete rely on checks made immediately before the operation, so roots should not be writable by untrusted programs. Only regular files can be read: named pipes, sockets and similar special files are refused, and a folder that contains one cannot be copied. A folder that contains symbolic links cannot be moved to another file system, only copied. Folder trees deeper than 256 levels cannot be copied or deleted recursively. On macOS the location of opened files is not verified.
+
+## Copies, uploads and partial files
+
+Copies and uploads are written under a temporary name, `.<name>.<random>.part`, and renamed when complete. If the server stops during a transfer, such files can be left behind; they can be deleted safely.
+
+Large copies and moves across file systems run inside the request and can take a long time. Keep the page open until the operation finishes.
 
 ## HTTP API
 
-The plugin exposes a small JSON API under `/FileManager`. Requests require an administrator session, except the download endpoint, which uses the ticket as its credential. Errors use RFC 7807 problem JSON.
+The plugin exposes a JSON API under `/FileManager`. Property names use PascalCase. Requests require an administrator session, except the download endpoint, which uses the ticket as its credential. Errors use RFC 7807 problem JSON, whose `title` is the error code.
 
-| Method | Path                               | Purpose                          |
-|--------|------------------------------------|----------------------------------|
-| GET    | `/FileManager/Roots`               | List configured roots            |
-| GET    | `/FileManager/Items?rootId=&path=` | List the entries of a folder     |
-| POST   | `/FileManager/DownloadTickets`     | Create a single-file download ticket |
-| GET    | `/FileManager/Downloads/{ticket}`  | Download a file (supports `Range`) |
+| Method | Path                                          | Purpose                               |
+|--------|-----------------------------------------------|---------------------------------------|
+| GET    | `/FileManager/Roots`                          | List configured roots                 |
+| GET    | `/FileManager/Items?rootId=&path=`            | List the entries of a folder          |
+| POST   | `/FileManager/Folders`                        | Create a folder                       |
+| POST   | `/FileManager/Items/Rename`                   | Rename a file or folder               |
+| POST   | `/FileManager/Items/Move`                     | Move a file or folder                 |
+| POST   | `/FileManager/Items/Copy`                     | Copy a file or folder                 |
+| DELETE | `/FileManager/Items?rootId=&path=&permanent=` | Delete to trash, or permanently       |
+| POST   | `/FileManager/Uploads?rootId=&path=&name=`    | Upload a file                         |
+| GET    | `/FileManager/Trash?rootId=`                  | List trash items                      |
+| POST   | `/FileManager/Trash/{id}/Restore?rootId=`     | Restore a trash item                  |
+| DELETE | `/FileManager/Trash/{id}?rootId=`             | Delete one trash item permanently     |
+| DELETE | `/FileManager/Trash?rootId=`                  | Empty the trash of a root             |
+| POST   | `/FileManager/DownloadTickets`                | Create a single-file download ticket  |
+| GET    | `/FileManager/Downloads/{ticket}`             | Download a file (supports `Range`)    |
 
-The full reference, including the error table, is on the [documentation site](https://n36l3c7.github.io/jellyfin-plugin-file-manager/api.html).
+The full reference, including request bodies and the error table, is on the [documentation site](https://n36l3c7.github.io/jellyfin-plugin-file-manager/api.html).
 
 ## Roadmap
 
-- **0.2.0**: create folder, rename, move, copy, upload, trash with restore
 - **0.3.0**: media preview and text editor
 - **0.4.0**: recursive search, zip and unzip, library scan trigger
 - **0.5.0**: installable plugin repository manifest and release automation
 
-Planned features are not available in 0.1.0.
+Features listed in the roadmap are not available in 0.2.0.
 
 ## Development
 

@@ -1,6 +1,8 @@
+const PLUGIN_ID = 'a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5';
 const STORAGE_KEY = 'fileManager.location';
 const SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 const SETTINGS_PAGE = 'configurationpage?name=filemanagerconfig';
+const INVALID_NAME_CHARACTERS = /[/\\]/;
 
 const collator = new Intl.Collator(undefined, { numeric: true });
 
@@ -54,34 +56,115 @@ function saveLocation(location) {
     }
 }
 
+// API
+
 function getJson(route, query) {
     return ApiClient.fetch({ url: ApiClient.getUrl(route, query), type: 'GET', dataType: 'json' });
+}
+
+function postJson(route, body) {
+    return ApiClient.ajax({
+        type: 'POST',
+        url: ApiClient.getUrl(route),
+        data: JSON.stringify(body),
+        contentType: 'application/json',
+        dataType: 'json'
+    });
+}
+
+function sendDelete(route, query) {
+    return ApiClient.ajax({ type: 'DELETE', url: ApiClient.getUrl(route, query) });
 }
 
 function fetchListing(rootId, path) {
     return getJson('FileManager/Items', path ? { rootId, path } : { rootId });
 }
 
-async function errorMessage(error) {
-    if (error && typeof error.json === 'function') {
-        try {
-            const problem = await error.json();
-            if (problem.detail || problem.title) {
-                return problem.detail || problem.title;
-            }
-        } catch {
-            // The body is not problem JSON: fall back to the status code.
-        }
+function trashRoute(id) {
+    return `FileManager/Trash/${encodeURIComponent(id)}`;
+}
 
-        return `The server returned status ${error.status}.`;
+function restoreItem(rootId, id, keepBoth) {
+    return ApiClient.ajax({
+        type: 'POST',
+        url: ApiClient.getUrl(`${trashRoute(id)}/Restore`, { rootId, keepBoth }),
+        dataType: 'json'
+    });
+}
+
+// XMLHttpRequest rather than fetch: it reports upload progress.
+function sendFile(request, { rootId, path }, file, keepBoth, onProgress) {
+    const query = { rootId, name: file.name, keepBoth };
+    if (path) {
+        query.path = path;
     }
 
-    return (error && error.message) || 'Unable to reach the server.';
+    return new Promise((resolve, reject) => {
+        request.open('POST', ApiClient.getUrl('FileManager/Uploads', query));
+        request.setRequestHeader('Authorization', `MediaBrowser Token="${ApiClient.accessToken()}"`);
+        request.setRequestHeader('Content-Type', 'application/octet-stream');
+        request.upload.onprogress = (event) => {
+            if (event.lengthComputable) {
+                onProgress(event.loaded / event.total);
+            }
+        };
+        request.onload = () => {
+            if (request.status >= 200 && request.status < 300) {
+                resolve(true);
+            } else {
+                // Same shape as the Response that ApiClient rejects with.
+                reject({ status: request.status, json: async () => JSON.parse(request.responseText) });
+            }
+        };
+        request.onerror = () => reject(new Error('The upload was interrupted.'));
+        request.onabort = () => reject(new Error('The upload was cancelled.'));
+        request.send(file);
+    });
+}
+
+// Turns a rejected request into an Error carrying the server's error code.
+// A response body can be read only once, so callers pass the returned Error on.
+async function toProblem(error) {
+    if (!error || typeof error.json !== 'function') {
+        return error && error.message ? error : new Error('Unable to reach the server.');
+    }
+
+    let body = null;
+    try {
+        body = await error.json();
+    } catch {
+        // The body is not problem JSON: fall back to the status code.
+    }
+
+    const fallback = error.status === 413
+        ? 'The file is larger than the server accepts.'
+        : `The server returned status ${error.status}.`;
+    const problem = new Error(body?.detail || body?.title || fallback);
+    problem.code = body?.title;
+    return problem;
+}
+
+async function errorMessage(error) {
+    return (await toProblem(error)).message;
+}
+
+// DOM helpers
+
+function createElement(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) {
+        element.className = className;
+    }
+
+    if (text !== undefined) {
+        element.textContent = text;
+    }
+
+    return element;
 }
 
 function createIcon(name, extraClass) {
-    const icon = document.createElement('span');
-    icon.className = `material-icons ${name}`;
+    const icon = createElement('span', `material-icons ${name}`);
     if (extraClass) {
         icon.classList.add(extraClass);
     }
@@ -90,68 +173,369 @@ function createIcon(name, extraClass) {
     return icon;
 }
 
-function createHiddenText(text) {
-    const span = document.createElement('span');
-    span.className = 'fmHidden';
-    span.textContent = text;
-    return span;
-}
-
 function createPlainButton(text, onClick) {
-    const button = document.createElement('button');
+    const button = createElement('button', 'fmPlainButton', text);
     button.type = 'button';
-    button.className = 'fmPlainButton';
-    button.textContent = text;
     button.addEventListener('click', onClick);
     return button;
 }
 
-function createCell(content, className) {
-    const cell = document.createElement('td');
-    if (className) {
-        cell.className = className;
-    }
+// The custom elements polyfill in jellyfin-web rejects the options
+// argument of createElement and upgrades through the attribute instead.
+function createRaisedButton(text, primary) {
+    const button = createElement('button', primary ? 'raised button-submit' : 'raised');
+    button.setAttribute('is', 'emby-button');
+    button.type = 'button';
+    button.append(createElement('span', '', text));
+    return button;
+}
 
+function createIconButton(icon, title, label) {
+    const button = createElement('button', 'paper-icon-button-light');
+    button.setAttribute('is', 'paper-icon-button-light');
+    button.type = 'button';
+    button.title = title;
+    button.setAttribute('aria-label', label);
+    button.append(createIcon(icon));
+    return button;
+}
+
+function createCell(content, className) {
+    const cell = createElement('td', className);
     cell.append(content);
     return cell;
+}
+
+// Dialogs
+
+// Resolves to the value returned by submit() when the primary button is used, or to null.
+function openDialog(host, { title, content, confirmLabel, cancelLabel = 'Cancel', submit, onOpen }) {
+    // A dialog inside a hidden page would never be shown, nor answered.
+    if (host.getClientRects().length === 0) {
+        return Promise.resolve(null);
+    }
+
+    const opener = document.activeElement;
+    const dialog = createElement('dialog', 'fmDialog');
+    const form = createElement('form');
+    form.noValidate = true;
+    const heading = createElement('h3', 'fmDialogTitle', title);
+    heading.id = 'fmDialogTitle';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const confirm = createRaisedButton(confirmLabel, true);
+    confirm.type = 'submit';
+    const cancel = createRaisedButton(cancelLabel, false);
+    const actions = createElement('div', 'fmDialogActions');
+    actions.append(cancel, confirm);
+    form.append(heading, ...content, actions);
+    dialog.append(form);
+
+    return new Promise((resolve) => {
+        let result = null;
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+            const value = submit();
+            if (value !== null) {
+                result = value;
+                dialog.close();
+            }
+        });
+        cancel.addEventListener('click', () => dialog.close());
+        // Keeps the shortcuts of jellyfin-web away from the dialog.
+        dialog.addEventListener('keydown', (event) => {
+            event.stopPropagation();
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                dialog.close();
+            }
+        });
+        dialog.addEventListener('close', () => {
+            dialog.remove();
+            if (opener?.isConnected) {
+                opener.focus();
+            }
+
+            resolve(result);
+        });
+        host.append(dialog);
+        dialog.showModal();
+        onOpen?.({ confirm, cancel });
+    });
+}
+
+async function confirmAction(host, title, message, confirmLabel) {
+    const result = await openDialog(host, {
+        title,
+        content: [createElement('p', 'fmDialogText', message)],
+        confirmLabel,
+        submit: () => true
+    });
+    return result === true;
+}
+
+async function askKeepBoth(host, name, declineLabel) {
+    const result = await openDialog(host, {
+        title: 'Name already in use',
+        content: [createElement('p', 'fmDialogText', `An item named "${name}" already exists here.`)],
+        confirmLabel: 'Keep both',
+        cancelLabel: declineLabel,
+        submit: () => true
+    });
+    return result === true;
+}
+
+async function withKeepBoth(host, name, declineLabel, send) {
+    try {
+        return await send(false);
+    } catch (error) {
+        const problem = await toProblem(error);
+        if (problem.code !== 'AlreadyExists') {
+            throw problem;
+        }
+
+        return await askKeepBoth(host, name, declineLabel) ? send(true) : null;
+    }
+}
+
+// selectionLength is the part of the initial name that gets selected.
+function promptName(host, { title, confirmLabel, initial = '', selectionLength = 0 }) {
+    const label = createElement('label', 'fmField');
+    const input = createElement('input');
+    input.type = 'text';
+    input.value = initial;
+    input.autocomplete = 'off';
+    label.append(createElement('span', '', 'Name'), input);
+    const message = createElement('p', 'fmDialogError');
+    message.id = 'fmNameError';
+    message.setAttribute('role', 'alert');
+    input.setAttribute('aria-describedby', message.id);
+    input.addEventListener('input', () => {
+        message.textContent = '';
+        input.removeAttribute('aria-invalid');
+    });
+
+    return openDialog(host, {
+        title,
+        content: [label, message],
+        confirmLabel,
+        submit: () => {
+            const name = input.value;
+            let problem = '';
+            if (!name.trim()) {
+                problem = 'Enter a name.';
+            } else if (INVALID_NAME_CHARACTERS.test(name)) {
+                problem = 'A name cannot contain / or \\.';
+            }
+
+            if (problem) {
+                message.textContent = problem;
+                input.setAttribute('aria-invalid', 'true');
+                input.focus();
+                return null;
+            }
+
+            return name;
+        },
+        onOpen: () => {
+            input.focus();
+            input.setSelectionRange(0, selectionLength);
+        }
+    });
+}
+
+// Resolves to { permanent } or to null.
+function confirmDelete(host, name) {
+    const checkbox = createElement('input');
+    checkbox.type = 'checkbox';
+    const label = createElement('label', 'fmCheck');
+    label.append(checkbox, createElement('span', '', 'Delete permanently instead (cannot be undone)'));
+
+    return openDialog(host, {
+        title: 'Delete',
+        content: [createElement('p', 'fmDialogText', `Move "${name}" to the trash?`), label],
+        confirmLabel: 'Move to trash',
+        submit: () => ({ permanent: checkbox.checked }),
+        onOpen: ({ confirm }) => {
+            checkbox.addEventListener('change', () => {
+                confirm.querySelector('span').textContent = checkbox.checked ? 'Delete permanently' : 'Move to trash';
+            });
+        }
+    });
+}
+
+// Resolves to { rootId, path } or to null.
+function pickDestination(host, { roots, entry, rootId, move }) {
+    const sourcePath = parentPath(entry.Path);
+    const label = createElement('label', 'fmField');
+    const select = createElement('select');
+    select.append(...roots.filter((root) => root.Available).map((root) => {
+        const option = createElement('option', '', root.Name);
+        option.value = root.Id;
+        return option;
+    }));
+    select.value = rootId;
+    label.append(createElement('span', '', 'Folder'), select);
+
+    const up = createRaisedButton('Up', false);
+    const location = createElement('p', 'fmPickerLocation');
+    location.setAttribute('aria-live', 'polite');
+    const bar = createElement('div', 'fmPickerBar');
+    bar.append(up, location);
+    const list = createElement('ul', 'fmPickerList');
+    list.setAttribute('aria-label', 'Subfolders');
+    const message = createElement('p', 'fmDialogError');
+    message.setAttribute('role', 'alert');
+
+    let current = { rootId, path: sourcePath };
+    let loaded = false;
+    let requestId = 0;
+    let confirmButton = null;
+
+    async function show(destination) {
+        const id = ++requestId;
+        current = destination;
+        loaded = false;
+        confirmButton.disabled = true;
+        up.disabled = !current.path;
+        message.textContent = '';
+        const root = roots.find((candidate) => candidate.Id === current.rootId);
+        location.textContent = [root?.Name, ...current.path.split('/').filter(Boolean)].join(' / ');
+        list.replaceChildren(createElement('li', 'fmPickerEmpty', 'Loading...'));
+
+        try {
+            const result = await fetchListing(current.rootId, current.path);
+            if (id !== requestId) {
+                return;
+            }
+
+            const folders = sortEntries(result.Entries.filter((item) => item.IsDirectory), { key: 'name', ascending: true });
+            list.replaceChildren(...folders.map((folder) => {
+                const item = createElement('li');
+                const button = createPlainButton('', () => show({ rootId: current.rootId, path: folder.Path }));
+                button.append(createIcon('folder'), createElement('span', 'fmName', folder.Name));
+                item.append(button);
+                return item;
+            }));
+            if (folders.length === 0) {
+                list.append(createElement('li', 'fmPickerEmpty', 'No subfolders'));
+            }
+
+            loaded = true;
+        } catch (error) {
+            const text = await errorMessage(error);
+            if (id !== requestId) {
+                return;
+            }
+
+            list.replaceChildren();
+            message.textContent = text;
+        }
+
+        confirmButton.disabled = !loaded || (move && current.rootId === rootId && current.path === sourcePath);
+        // Entering a folder removes the button that had the focus.
+        if (!host.contains(document.activeElement) || document.activeElement.disabled) {
+            (list.querySelector('button') || (up.disabled ? select : up)).focus();
+        }
+    }
+
+    select.addEventListener('change', () => show({ rootId: select.value, path: '' }));
+    up.addEventListener('click', () => show({ rootId: current.rootId, path: parentPath(current.path) }));
+
+    return openDialog(host, {
+        title: `${move ? 'Move' : 'Copy'} "${entry.Name}"`,
+        content: [label, bar, list, message],
+        confirmLabel: move ? 'Move here' : 'Copy here',
+        submit: () => (loaded ? current : null),
+        onOpen: ({ confirm }) => {
+            confirmButton = confirm;
+            show(current);
+        }
+    });
 }
 
 export default function (view) {
     const rootSelect = view.querySelector('.fmRootSelect');
     const upButton = view.querySelector('.fmUp');
     const refreshButton = view.querySelector('.fmRefresh');
+    const newFolderButton = view.querySelector('.fmNewFolder');
+    const uploadButton = view.querySelector('.fmUploadButton');
+    const fileInput = view.querySelector('.fmFileInput');
+    const trashButton = view.querySelector('.fmTrashToggle');
+    const emptyTrashButton = view.querySelector('.fmEmptyTrash');
     const breadcrumb = view.querySelector('.fmBreadcrumb');
     const errorBox = view.querySelector('.fmError');
+    const notice = view.querySelector('.fmNotice');
+    const uploadPanel = view.querySelector('.fmUploadPanel');
+    const uploadText = view.querySelector('.fmUploadText');
+    const uploadProgress = view.querySelector('.fmUploadProgress');
+    const uploadCancel = view.querySelector('.fmUploadCancel');
+    const dropZone = view.querySelector('.fmDropZone');
     const status = view.querySelector('.fmStatus');
     const noRoots = view.querySelector('.fmNoRoots');
     const noRootsMessage = view.querySelector('.fmNoRootsMessage');
-    const table = view.querySelector('.fmTable');
+    const table = view.querySelector('.fmFiles');
     const body = table.querySelector('tbody');
     const sortHeaders = Array.from(table.querySelectorAll('th[data-sort]'));
+    const trashNote = view.querySelector('.fmTrashNote');
+    const trashTable = view.querySelector('.fmTrash');
+    const trashBody = trashTable.querySelector('tbody');
 
     const sort = { key: 'name', ascending: true };
     let roots = [];
     let listing = null;
+    // The folder last asked for; in the trash view only its root matters.
+    let target = null;
+    let trashMode = false;
+    let trashItems = null;
     // Only the latest request may update the page.
     let requestId = 0;
+    let activeUpload = null;
+    let closeMenu = null;
 
     function showError(message) {
         errorBox.textContent = message;
         errorBox.hidden = !message;
     }
 
+    function showNotice(message) {
+        notice.textContent = message;
+    }
+
+    function updateToolbar() {
+        upButton.hidden = trashMode;
+        newFolderButton.hidden = trashMode;
+        uploadButton.hidden = trashMode;
+        breadcrumb.hidden = trashMode;
+        emptyTrashButton.hidden = !trashMode;
+        upButton.disabled = !listing?.Path;
+        newFolderButton.disabled = !listing;
+        uploadButton.disabled = !listing || activeUpload !== null;
+        trashButton.disabled = !target;
+        const icon = trashButton.querySelector('.material-icons');
+        icon.classList.toggle('delete', !trashMode);
+        icon.classList.toggle('arrow_back', trashMode);
+        trashButton.querySelector('.fmLabel').textContent = trashMode ? 'Back to files' : 'Trash';
+    }
+
     function setLoading(loading) {
-        table.setAttribute('aria-busy', String(loading));
+        const activeTable = trashMode ? trashTable : table;
+        activeTable.setAttribute('aria-busy', String(loading));
+        emptyTrashButton.disabled = loading || !trashItems?.length;
         if (loading) {
             status.textContent = 'Loading...';
+        } else if (trashMode) {
+            status.textContent = trashItems?.length === 0 ? 'The trash is empty' : '';
         } else {
-            const isEmpty = listing !== null && listing.Entries.length === 0;
-            status.textContent = isEmpty ? 'This folder is empty' : '';
+            status.textContent = listing?.Entries.length === 0 ? 'This folder is empty' : '';
         }
     }
 
-    function beginRequest() {
-        showError('');
+    function beginRequest(keepMessages) {
+        if (!keepMessages) {
+            showError('');
+            showNotice('');
+        }
+
         setLoading(true);
         return ++requestId;
     }
@@ -162,9 +546,37 @@ export default function (view) {
             return;
         }
 
+        if (!trashMode) {
+            target = listing ? { rootId: listing.RootId, path: listing.Path } : null;
+            table.hidden = !listing || listing.Entries.length === 0;
+        }
+
+        rootSelect.value = target ? target.rootId : '';
+        updateToolbar();
         setLoading(false);
         showError(message);
-        rootSelect.value = listing ? listing.RootId : '';
+    }
+
+    // Runs a change requested by the user. The request resolves to null when nothing was done.
+    async function perform(control, request) {
+        showError('');
+        showNotice('');
+        control.disabled = true;
+        let outcome = null;
+        try {
+            outcome = await request();
+        } catch (error) {
+            showError(await errorMessage(error));
+        } finally {
+            control.disabled = false;
+            if (document.activeElement === document.body && control.isConnected) {
+                control.focus();
+            }
+        }
+
+        if (outcome) {
+            await refresh(outcome.focusKey);
+        }
     }
 
     async function download(entry, button) {
@@ -172,13 +584,7 @@ export default function (view) {
         showError('');
         button.disabled = true;
         try {
-            const { Ticket } = await ApiClient.ajax({
-                type: 'POST',
-                url: ApiClient.getUrl('FileManager/DownloadTickets'),
-                data: JSON.stringify({ RootId: rootId, Path: entry.Path }),
-                contentType: 'application/json',
-                dataType: 'json'
-            });
+            const { Ticket } = await postJson('FileManager/DownloadTickets', { RootId: rootId, Path: entry.Path });
             const link = document.createElement('a');
             link.href = ApiClient.getUrl(`FileManager/Downloads/${encodeURIComponent(Ticket)}`);
             link.download = entry.Name;
@@ -192,57 +598,348 @@ export default function (view) {
         }
     }
 
-    function createDownloadButton(entry) {
-        // The custom elements polyfill in jellyfin-web rejects the options
-        // argument of createElement and upgrades through the attribute instead.
-        const button = document.createElement('button');
-        button.setAttribute('is', 'paper-icon-button-light');
-        button.type = 'button';
-        button.className = 'paper-icon-button-light';
-        button.title = 'Download';
-        button.setAttribute('aria-label', `Download ${entry.Name}`);
-        button.append(createIcon('file_download'));
-        button.addEventListener('click', () => download(entry, button));
-        return button;
+    async function createFolder() {
+        const { RootId, Path } = listing;
+        const name = await promptName(view, { title: 'New folder', confirmLabel: 'Create' });
+        if (name === null) {
+            return;
+        }
+
+        await perform(newFolderButton, async () => {
+            await postJson('FileManager/Folders', { RootId, Path, Name: name });
+            return { focusKey: name };
+        });
+    }
+
+    async function renameEntry(entry, rootId, control) {
+        const dot = entry.Name.lastIndexOf('.');
+        const name = await promptName(view, {
+            title: 'Rename',
+            confirmLabel: 'Rename',
+            initial: entry.Name,
+            selectionLength: !entry.IsDirectory && dot > 0 ? dot : entry.Name.length
+        });
+        if (name === null || name === entry.Name) {
+            return;
+        }
+
+        await perform(control, async () => {
+            await postJson('FileManager/Items/Rename', { RootId: rootId, Path: entry.Path, NewName: name });
+            return { focusKey: name };
+        });
+    }
+
+    async function transferEntry(entry, rootId, control, move) {
+        const destination = await pickDestination(view, { roots, entry, rootId, move });
+        if (!destination) {
+            return;
+        }
+
+        await perform(control, async () => {
+            const result = await withKeepBoth(view, entry.Name, 'Cancel', (keepBoth) =>
+                postJson(`FileManager/Items/${move ? 'Move' : 'Copy'}`, {
+                    RootId: rootId,
+                    Path: entry.Path,
+                    DestinationRootId: destination.rootId,
+                    DestinationPath: destination.path,
+                    KeepBoth: keepBoth
+                }));
+            if (!result) {
+                return null;
+            }
+
+            if (result.SkippedLinks > 0) {
+                showNotice(`${result.SkippedLinks} symbolic link(s) were skipped.`);
+            }
+
+            return {};
+        });
+    }
+
+    async function deleteEntry(entry, rootId, control) {
+        const choice = await confirmDelete(view, entry.Name);
+        if (!choice) {
+            return;
+        }
+
+        const remove = (permanent) => sendDelete('FileManager/Items', { rootId, path: entry.Path, permanent });
+        await perform(control, async () => {
+            try {
+                await remove(choice.permanent);
+            } catch (error) {
+                const problem = await toProblem(error);
+                if (problem.code !== 'TrashUnavailable') {
+                    throw problem;
+                }
+
+                const confirmed = await confirmAction(
+                    view,
+                    'Trash unavailable',
+                    `${problem.message} Delete "${entry.Name}" permanently? This cannot be undone.`,
+                    'Delete permanently');
+                if (!confirmed) {
+                    return null;
+                }
+
+                await remove(true);
+            }
+
+            return {};
+        });
+    }
+
+    async function restore(item, rootId, control) {
+        await perform(control, async () => {
+            const result = await withKeepBoth(view, item.Name, 'Cancel', (keepBoth) =>
+                restoreItem(rootId, item.Id, keepBoth));
+            return result ? {} : null;
+        });
+    }
+
+    async function deleteTrashItem(item, rootId, control) {
+        const confirmed = await confirmAction(
+            view,
+            'Delete permanently',
+            `Delete "${item.Name}" permanently? This cannot be undone.`,
+            'Delete permanently');
+        if (!confirmed) {
+            return;
+        }
+
+        await perform(control, async () => {
+            await sendDelete(trashRoute(item.Id), { rootId });
+            return {};
+        });
+    }
+
+    async function emptyTrash() {
+        const { rootId } = target;
+        const confirmed = await confirmAction(
+            view,
+            'Empty trash',
+            'Permanently delete every item in the trash? This cannot be undone.',
+            'Empty trash');
+        if (!confirmed) {
+            return;
+        }
+
+        await perform(emptyTrashButton, async () => {
+            await sendDelete('FileManager/Trash', { rootId });
+            return {};
+        });
+    }
+
+    async function uploadFiles(files) {
+        if (!listing || trashMode || files.length === 0) {
+            return;
+        }
+
+        if (activeUpload) {
+            showNotice('An upload is already in progress.');
+            return;
+        }
+
+        const destination = { rootId: listing.RootId, path: listing.Path };
+        const upload = { cancelled: false, request: null };
+        const failures = [];
+        activeUpload = upload;
+        showError('');
+        showNotice('');
+        uploadPanel.hidden = false;
+        updateToolbar();
+
+        for (const [index, file] of files.entries()) {
+            if (upload.cancelled) {
+                break;
+            }
+
+            uploadText.textContent = `Uploading ${file.name} (${index + 1} of ${files.length})`;
+            try {
+                await withKeepBoth(view, file.name, 'Skip', (keepBoth) => {
+                    upload.request = new XMLHttpRequest();
+                    uploadProgress.value = 0;
+                    return sendFile(upload.request, destination, file, keepBoth, (fraction) => {
+                        uploadProgress.value = fraction;
+                    });
+                });
+            } catch (error) {
+                const message = await errorMessage(error);
+                if (!upload.cancelled) {
+                    failures.push(`${file.name}: ${message}`);
+                    showError(failures.join('\n'));
+                }
+            }
+        }
+
+        const hadFocus = uploadPanel.contains(document.activeElement);
+        activeUpload = null;
+        uploadPanel.hidden = true;
+        updateToolbar();
+        if (hadFocus) {
+            uploadButton.focus();
+        }
+
+        await refresh();
+    }
+
+    function createMoreButton(entry, rootId) {
+        const container = createElement('div', 'fmMenuContainer');
+        const button = createIconButton('more_vert', 'More actions', `Actions for ${entry.Name}`);
+        button.classList.add('fmRowFocus');
+        button.setAttribute('aria-haspopup', 'menu');
+        button.setAttribute('aria-expanded', 'false');
+        container.append(button);
+
+        function open() {
+            closeMenu?.();
+            const menu = createElement('div', 'fmMenu');
+            menu.setAttribute('role', 'menu');
+            menu.setAttribute('aria-label', `Actions for ${entry.Name}`);
+
+            const onOutside = (event) => {
+                if (!container.contains(event.target)) {
+                    close(false);
+                }
+            };
+
+            function close(returnFocus) {
+                document.removeEventListener('pointerdown', onOutside, true);
+                menu.remove();
+                button.setAttribute('aria-expanded', 'false');
+                closeMenu = null;
+                if (returnFocus) {
+                    button.focus();
+                }
+            }
+
+            const items = [
+                ['Rename', () => renameEntry(entry, rootId, button)],
+                ['Move', () => transferEntry(entry, rootId, button, true)],
+                ['Copy', () => transferEntry(entry, rootId, button, false)],
+                ['Delete', () => deleteEntry(entry, rootId, button)]
+            ].map(([text, action]) => {
+                const item = createPlainButton(text, () => {
+                    close(true);
+                    action();
+                });
+                item.setAttribute('role', 'menuitem');
+                item.tabIndex = -1;
+                return item;
+            });
+
+            menu.addEventListener('keydown', (event) => {
+                const index = items.indexOf(document.activeElement);
+                const moves = {
+                    ArrowDown: (index + 1) % items.length,
+                    ArrowUp: (index + items.length - 1) % items.length,
+                    Home: 0,
+                    End: items.length - 1
+                };
+
+                if (event.key in moves) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    items[moves[event.key]].focus();
+                } else if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    close(true);
+                } else if (event.key === 'Tab') {
+                    // Focus moves on from the button that opened the menu.
+                    close(true);
+                }
+            });
+
+            menu.append(...items);
+            container.append(menu);
+            button.setAttribute('aria-expanded', 'true');
+            document.addEventListener('pointerdown', onOutside, true);
+            closeMenu = close;
+            items[0].focus();
+        }
+
+        button.addEventListener('click', () => {
+            if (button.getAttribute('aria-expanded') === 'true') {
+                closeMenu(true);
+            } else {
+                open();
+            }
+        });
+
+        return container;
+    }
+
+    function createFileActions(entry, rootId) {
+        const actions = createElement('div', 'fmActions');
+        if (!entry.IsDirectory) {
+            const button = createIconButton('file_download', 'Download', `Download ${entry.Name}`);
+            button.addEventListener('click', () => download(entry, button));
+            actions.append(button);
+        }
+
+        actions.append(createMoreButton(entry, rootId));
+        return actions;
     }
 
     function createNameContent(entry) {
-        const container = document.createElement('div');
-        container.className = 'fmNameCell';
+        const container = createElement('div', 'fmNameCell');
         container.append(createIcon(entry.IsDirectory ? 'folder' : 'insert_drive_file'));
 
-        let name;
-        if (entry.IsDirectory) {
-            name = createPlainButton(entry.Name, () => openFolder(listing.RootId, entry.Path));
-        } else {
-            name = document.createElement('span');
-            name.textContent = entry.Name;
-        }
-
+        const name = entry.IsDirectory
+            ? createPlainButton(entry.Name, () => openFolder(listing.RootId, entry.Path))
+            : createElement('span', '', entry.Name);
         name.classList.add('fmName');
         container.append(name);
 
         if (entry.IsLink) {
             const linkIcon = createIcon('link', 'fmLinkIcon');
             linkIcon.title = 'Symbolic link';
-            container.append(linkIcon, createHiddenText('(symbolic link)'));
+            container.append(linkIcon, createElement('span', 'fmHidden', '(symbolic link)'));
         }
 
         return container;
     }
 
     function createRow(entry) {
-        const row = document.createElement('tr');
+        const row = createElement('tr');
+        row.dataset.key = entry.Name;
         const modified = new Date(entry.Modified).toLocaleString();
         row.append(
             createCell(createNameContent(entry)),
             createCell(entry.IsDirectory ? '' : formatSize(entry.Size)),
             createCell(modified, 'fmModified'),
-            createCell(entry.IsDirectory ? '' : createDownloadButton(entry)));
+            createCell(createFileActions(entry, listing.RootId)));
+        return row;
+    }
+
+    function createTrashRow(item, rootId) {
+        const row = createElement('tr');
+        row.dataset.key = item.Id;
+
+        const name = createElement('div', 'fmNameCell');
+        name.append(
+            createIcon(item.IsDirectory ? 'folder' : 'insert_drive_file'),
+            createElement('span', 'fmName', item.Name));
+
+        const restoreButton = createIconButton('restore_from_trash', 'Restore', `Restore ${item.Name}`);
+        restoreButton.classList.add('fmRowFocus');
+        restoreButton.addEventListener('click', () => restore(item, rootId, restoreButton));
+        const deleteButton = createIconButton('delete_forever', 'Delete permanently', `Delete ${item.Name} permanently`);
+        deleteButton.addEventListener('click', () => deleteTrashItem(item, rootId, deleteButton));
+        const actions = createElement('div', 'fmActions');
+        actions.append(restoreButton, deleteButton);
+
+        row.append(
+            createCell(name),
+            createCell(createElement('span', 'fmName', item.OriginalPath)),
+            createCell(item.IsDirectory ? '' : formatSize(item.Size), 'fmNarrowHidden'),
+            createCell(new Date(item.Deleted).toLocaleString(), 'fmNarrowHidden'),
+            createCell(actions));
         return row;
     }
 
     function renderRows() {
+        closeMenu?.();
         body.replaceChildren(...sortEntries(listing.Entries, sort).map(createRow));
         table.hidden = listing.Entries.length === 0;
     }
@@ -272,54 +969,133 @@ export default function (view) {
                 return [crumb];
             }
 
-            const separator = document.createElement('span');
-            separator.className = 'fmCrumbSeparator';
+            const separator = createElement('span', 'fmCrumbSeparator', '/');
             separator.setAttribute('aria-hidden', 'true');
-            separator.textContent = '/';
             return [separator, crumb];
         });
         breadcrumb.replaceChildren(...nodes);
     }
 
     // Rendering replaces or disables controls; keyboard users must not lose their place.
-    function restoreFocus(previous) {
+    // Within the same place the focus returns to the row it was on, or to the row named by focusKey.
+    function renderKeepingFocus(rows, render, { samePlace = true, focusKey } = {}) {
+        const previous = view.contains(document.activeElement) ? document.activeElement : null;
+        const previousRow = previous?.closest('tbody tr');
+        const key = focusKey ?? previousRow?.dataset.key;
+        const index = previousRow?.sectionRowIndex;
+        render();
+
         if (!previous || (previous.isConnected && !previous.disabled && previous.offsetParent !== null)) {
             return;
         }
 
-        const target = body.querySelector('button') || breadcrumb.querySelector('[aria-current]');
-        target?.focus();
+        let control = rows.querySelector('button');
+        if (samePlace) {
+            const row = Array.from(rows.children).find((candidate) => candidate.dataset.key === key)
+                || rows.children[Math.min(index ?? 0, rows.children.length - 1)];
+            control = row?.querySelector('.fmRowFocus');
+        }
+
+        (control || (trashMode ? trashButton : breadcrumb.querySelector('[aria-current]')))?.focus();
     }
 
-    function showListing(result) {
-        const focused = view.contains(document.activeElement) ? document.activeElement : null;
-        listing = result;
-        rootSelect.value = result.RootId;
-        upButton.disabled = !result.Path;
-        renderBreadcrumb();
-        renderRows();
-        setLoading(false);
-        restoreFocus(focused);
-        saveLocation({ rootId: result.RootId, path: result.Path });
+    function showListing(result, focusKey) {
+        const samePlace = listing?.RootId === result.RootId && listing?.Path === result.Path;
+        renderKeepingFocus(body, () => {
+            listing = result;
+            target = { rootId: result.RootId, path: result.Path };
+            rootSelect.value = result.RootId;
+            updateToolbar();
+            renderBreadcrumb();
+            renderRows();
+            setLoading(false);
+        }, { samePlace, focusKey });
+        saveLocation(target);
     }
 
-    async function openFolder(rootId, path) {
-        const id = beginRequest();
+    async function openFolder(rootId, path, { keepMessages = false, focusKey } = {}) {
+        target = { rootId, path };
+        const id = beginRequest(keepMessages);
         try {
             const result = await fetchListing(rootId, path);
             if (id === requestId) {
-                showListing(result);
+                showListing(result, focusKey);
             }
         } catch (error) {
             await fail(error, id);
         }
     }
 
+    async function retentionNote() {
+        try {
+            const { TrashRetentionDays: days } = await ApiClient.getPluginConfiguration(PLUGIN_ID);
+            if (!Number.isInteger(days)) {
+                return '';
+            }
+
+            return days === 0
+                ? 'Items are kept until you delete them.'
+                : `Items are removed automatically after ${days} days.`;
+        } catch {
+            // The note is informative only: the trash works without it.
+            return '';
+        }
+    }
+
+    async function loadTrash({ keepMessages = false } = {}) {
+        const { rootId } = target;
+        const id = beginRequest(keepMessages);
+        try {
+            const [items, note] = await Promise.all([getJson('FileManager/Trash', { rootId }), retentionNote()]);
+            if (id !== requestId) {
+                return;
+            }
+
+            renderKeepingFocus(trashBody, () => {
+                trashItems = items;
+                rootSelect.value = rootId;
+                updateToolbar();
+                trashNote.textContent = note;
+                trashNote.hidden = !note;
+                trashBody.replaceChildren(...items.map((item) => createTrashRow(item, rootId)));
+                trashTable.hidden = items.length === 0;
+                setLoading(false);
+            });
+        } catch (error) {
+            await fail(error, id);
+        }
+    }
+
+    function refresh(focusKey) {
+        if (!target) {
+            return Promise.resolve();
+        }
+
+        return trashMode
+            ? loadTrash({ keepMessages: true })
+            : openFolder(target.rootId, target.path, { keepMessages: true, focusKey });
+    }
+
+    function clearTrash() {
+        trashItems = null;
+        trashBody.replaceChildren();
+        trashTable.hidden = true;
+        trashNote.hidden = true;
+    }
+
+    // Hides what belongs to the other view; loading the new one shows its content.
+    function setTrashMode(enabled) {
+        closeMenu?.();
+        trashMode = enabled;
+        table.hidden = true;
+        clearTrash();
+        updateToolbar();
+    }
+
     function renderRootOptions() {
         rootSelect.replaceChildren(...roots.map((root) => {
-            const option = document.createElement('option');
+            const option = createElement('option', '', root.Available ? root.Name : `${root.Name} (unavailable)`);
             option.value = root.Id;
-            option.textContent = root.Available ? root.Name : `${root.Name} (unavailable)`;
             option.disabled = !root.Available;
             return option;
         }));
@@ -327,14 +1103,20 @@ export default function (view) {
 
     function clearListing() {
         listing = null;
-        upButton.disabled = true;
+        closeMenu?.();
         breadcrumb.replaceChildren();
         body.replaceChildren();
         table.hidden = true;
     }
 
+    function isAvailable(rootId) {
+        return roots.some((root) => root.Id === rootId && root.Available);
+    }
+
     function showNoRoots() {
         clearListing();
+        target = null;
+        setTrashMode(false);
         setLoading(false);
         noRootsMessage.textContent = roots.length === 0
             ? 'No folders are configured yet.'
@@ -356,7 +1138,7 @@ export default function (view) {
         return fetchListing(available[0].Id, '');
     }
 
-    // Reloads the roots and returns to the last visited folder.
+    // Reloads the roots and returns to the last visited folder, or to the open trash.
     async function reload() {
         const id = beginRequest();
         noRoots.hidden = true;
@@ -373,8 +1155,18 @@ export default function (view) {
                 return;
             }
 
-            if (listing && !roots.some((root) => root.Id === listing.RootId && root.Available)) {
+            if (listing && !isAvailable(listing.RootId)) {
                 clearListing();
+            }
+
+            if (target && !isAvailable(target.rootId)) {
+                target = null;
+                setTrashMode(false);
+            }
+
+            if (trashMode) {
+                await loadTrash();
+                return;
             }
 
             const initial = await fetchInitialListing();
@@ -386,10 +1178,74 @@ export default function (view) {
         }
     }
 
-    rootSelect.addEventListener('change', () => openFolder(rootSelect.value, ''));
+    function acceptsDrop(event) {
+        return !trashMode && listing !== null && event.dataTransfer.types.includes('Files');
+    }
+
+    function highlightDrop(event) {
+        if (acceptsDrop(event)) {
+            event.preventDefault();
+            dropZone.classList.add('fmDropActive');
+        }
+    }
+
+    rootSelect.addEventListener('change', () => {
+        if (trashMode) {
+            target = { rootId: rootSelect.value, path: '' };
+            clearTrash();
+            loadTrash();
+        } else {
+            openFolder(rootSelect.value, '');
+        }
+    });
     upButton.addEventListener('click', () => openFolder(listing.RootId, parentPath(listing.Path)));
     refreshButton.addEventListener('click', reload);
+    newFolderButton.addEventListener('click', createFolder);
+    uploadButton.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+        const files = Array.from(fileInput.files);
+        // Allows choosing the same files again.
+        fileInput.value = '';
+        uploadFiles(files);
+    });
+    uploadCancel.addEventListener('click', () => {
+        if (activeUpload) {
+            activeUpload.cancelled = true;
+            activeUpload.request?.abort();
+        }
+    });
+    trashButton.addEventListener('click', () => {
+        if (trashMode) {
+            setTrashMode(false);
+            openFolder(target.rootId, target.path);
+        } else {
+            setTrashMode(true);
+            loadTrash();
+        }
+    });
+    emptyTrashButton.addEventListener('click', emptyTrash);
     view.querySelector('.fmSettings').addEventListener('click', () => Dashboard.navigate(SETTINGS_PAGE));
+
+    dropZone.addEventListener('dragenter', highlightDrop);
+    dropZone.addEventListener('dragover', highlightDrop);
+    dropZone.addEventListener('dragleave', (event) => {
+        if (!dropZone.contains(event.relatedTarget)) {
+            dropZone.classList.remove('fmDropActive');
+        }
+    });
+    dropZone.addEventListener('drop', (event) => {
+        dropZone.classList.remove('fmDropActive');
+        if (!acceptsDrop(event)) {
+            return;
+        }
+
+        event.preventDefault();
+        const files = Array.from(event.dataTransfer.items)
+            .filter((item) => item.kind === 'file' && !item.webkitGetAsEntry?.()?.isDirectory)
+            .map((item) => item.getAsFile())
+            .filter(Boolean);
+        uploadFiles(files);
+    });
 
     sortHeaders.forEach((header) => {
         header.querySelector('button').addEventListener('click', () => {
@@ -404,4 +1260,8 @@ export default function (view) {
     });
 
     view.addEventListener('viewshow', reload);
+    view.addEventListener('viewbeforehide', () => {
+        closeMenu?.();
+        view.querySelectorAll('dialog').forEach((dialog) => dialog.close());
+    });
 }

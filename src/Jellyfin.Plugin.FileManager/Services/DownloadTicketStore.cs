@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Security.Cryptography;
+using System.Threading;
 using Jellyfin.Plugin.FileManager.Models;
 using Jellyfin.Plugin.FileManager.Security;
 
@@ -19,6 +21,12 @@ public sealed class DownloadTicketStore
     /// </summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
 
+    /// <summary>
+    /// The number of live tickets kept before the ones closest to expiry are dropped.
+    /// </summary>
+    internal const int MaxTickets = 1000;
+
+    private readonly Lock _issueGate = new();
     private readonly ConcurrentDictionary<string, Entry> _tickets = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
 
@@ -39,13 +47,20 @@ public sealed class DownloadTicketStore
     /// <returns>The new ticket.</returns>
     public DownloadTicket Issue(string rootId, string relativePath)
     {
-        var now = _timeProvider.GetUtcNow();
-        RemoveExpired(now);
+        lock (_issueGate)
+        {
+            var now = _timeProvider.GetUtcNow();
+            RemoveExpired(now);
+            while (_tickets.Count >= MaxTickets)
+            {
+                _tickets.TryRemove(_tickets.MinBy(pair => pair.Value.Expires));
+            }
 
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var expires = now + Lifetime;
-        _tickets[token] = new Entry(rootId, relativePath, expires);
-        return new DownloadTicket(token, expires);
+            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            var expires = now + Lifetime;
+            _tickets[token] = new Entry(rootId, relativePath, expires);
+            return new DownloadTicket(token, expires);
+        }
     }
 
     /// <summary>

@@ -57,17 +57,31 @@ public sealed class DownloadTicketStoreTests
         AssertInvalid(ticket);
     }
 
+    [Fact]
+    public void Issue_WhenFull_DropsTheTicketExpiringSoonest()
+    {
+        var first = _store.Issue("media", "first").Ticket;
+        _clock.Now += TimeSpan.FromSeconds(1);
+        var second = _store.Issue("media", "second").Ticket;
+        _clock.Now += TimeSpan.FromSeconds(1);
+        for (var i = 2; i < DownloadTicketStore.MaxTickets; i++)
+        {
+            _store.Issue("media", "filler");
+        }
+
+        Assert.Equal(("media", "first"), _store.Redeem(first));
+
+        var newest = _store.Issue("media", "newest").Ticket;
+
+        AssertInvalid(first);
+        Assert.Equal(("media", "second"), _store.Redeem(second));
+        Assert.Equal(("media", "newest"), _store.Redeem(newest));
+    }
+
     private void AssertInvalid(string ticket)
     {
         var exception = Assert.Throws<FileManagerException>(() => _store.Redeem(ticket));
 
         Assert.Equal(FileManagerError.TicketInvalid, exception.Error);
-    }
-
-    private sealed class FakeClock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = new(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
-
-        public override DateTimeOffset GetUtcNow() => Now;
     }
 }
