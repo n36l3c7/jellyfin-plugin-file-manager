@@ -22,13 +22,19 @@ public sealed class DownloadTicketStore
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
 
     /// <summary>
-    /// The number of live tickets kept before the ones closest to expiry are dropped.
+    /// How long a preview ticket stays valid. Long enough to pause a video and resume it later.
+    /// </summary>
+    public static readonly TimeSpan InlineLifetime = TimeSpan.FromHours(6);
+
+    /// <summary>
+    /// The number of live tickets kept before the oldest ones are dropped.
     /// </summary>
     internal const int MaxTickets = 1000;
 
     private readonly Lock _issueGate = new();
     private readonly ConcurrentDictionary<string, Entry> _tickets = new(StringComparer.Ordinal);
     private readonly TimeProvider _timeProvider;
+    private long _issued;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DownloadTicketStore"/> class.
@@ -44,8 +50,9 @@ public sealed class DownloadTicketStore
     /// </summary>
     /// <param name="rootId">The root identifier.</param>
     /// <param name="relativePath">The file path relative to the root.</param>
+    /// <param name="inline">Whether the file is shown in the browser instead of being saved.</param>
     /// <returns>The new ticket.</returns>
-    public DownloadTicket Issue(string rootId, string relativePath)
+    public DownloadTicket Issue(string rootId, string relativePath, bool inline = false)
     {
         lock (_issueGate)
         {
@@ -53,12 +60,14 @@ public sealed class DownloadTicketStore
             RemoveExpired(now);
             while (_tickets.Count >= MaxTickets)
             {
-                _tickets.TryRemove(_tickets.MinBy(pair => pair.Value.Expires));
+                // By age rather than expiry: otherwise long-lived preview tickets
+                // would push out every download that is just starting.
+                _tickets.TryRemove(_tickets.MinBy(pair => pair.Value.Number));
             }
 
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            var expires = now + Lifetime;
-            _tickets[token] = new Entry(rootId, relativePath, expires);
+            var expires = now + (inline ? InlineLifetime : Lifetime);
+            _tickets[token] = new Entry(rootId, relativePath, inline, expires, ++_issued);
             return new DownloadTicket(token, expires);
         }
     }
@@ -68,13 +77,13 @@ public sealed class DownloadTicketStore
     /// expire so that ranged and resumed downloads keep working.
     /// </summary>
     /// <param name="ticket">The ticket token.</param>
-    /// <returns>The root identifier and relative path the ticket grants access to.</returns>
+    /// <returns>The root identifier and relative path the ticket grants access to, and whether the file is shown inline.</returns>
     /// <exception cref="FileManagerException">The ticket is unknown or expired.</exception>
-    public (string RootId, string RelativePath) Redeem(string ticket)
+    public (string RootId, string RelativePath, bool Inline) Redeem(string ticket)
     {
         if (_tickets.TryGetValue(ticket, out var entry) && entry.Expires > _timeProvider.GetUtcNow())
         {
-            return (entry.RootId, entry.RelativePath);
+            return (entry.RootId, entry.RelativePath, entry.Inline);
         }
 
         throw new FileManagerException(FileManagerError.TicketInvalid, "The download link is invalid or has expired.");
@@ -91,5 +100,5 @@ public sealed class DownloadTicketStore
         }
     }
 
-    private sealed record Entry(string RootId, string RelativePath, DateTimeOffset Expires);
+    private sealed record Entry(string RootId, string RelativePath, bool Inline, DateTimeOffset Expires, long Number);
 }

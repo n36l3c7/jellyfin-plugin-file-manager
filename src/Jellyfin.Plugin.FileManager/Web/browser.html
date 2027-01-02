@@ -42,6 +42,14 @@
         #fileManagerPage .fmDialogActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5em; margin-top: 1em; }
         #fileManagerPage .fmDialogActions button { margin: 0; }
         #fileManagerPage .fmDialogActions button:disabled { opacity: 0.45; cursor: default; }
+        #fileManagerPage .fmDialogWide { width: min(60em, calc(100vw - 2em)); max-width: calc(100vw - 2em); }
+        #fileManagerPage .fmPreview { display: flex; justify-content: center; align-items: center; min-height: 8em; }
+        #fileManagerPage .fmPreview img,
+        #fileManagerPage .fmPreview video { max-width: 100%; max-height: 70vh; object-fit: contain; }
+        #fileManagerPage .fmPreview audio { width: 100%; }
+        #fileManagerPage .fmEditor { box-sizing: border-box; width: 100%; max-height: 60vh; resize: vertical; font-family: monospace; white-space: pre; color: inherit; background: var(--jf-palette-background-default, #101010); border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 0.2em; padding: 0.5em; }
+        #fileManagerPage .fmEditorStatus { margin: 0.3em 0; opacity: 0.7; }
+        #fileManagerPage textarea:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
         #fileManagerPage .fmField { display: flex; flex-direction: column; gap: 0.3em; margin-bottom: 0.5em; }
         #fileManagerPage .fmField input,
         #fileManagerPage .fmField select { font: inherit; color: inherit; background: var(--jf-palette-background-default, #101010); border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 0.2em; padding: 0.5em; width: 100%; box-sizing: border-box; }

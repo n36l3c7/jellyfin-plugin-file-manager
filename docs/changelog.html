@@ -31,6 +31,22 @@
     <h2>Unreleased</h2>
     <p>No unreleased changes.</p>
 
+    <h2>0.3.0 - 2027-01-02</h2>
+    <h3>Added</h3>
+    <ul>
+      <li>Preview of images (jpg, jpeg, png, gif, webp, bmp, avif), video (mp4, m4v, webm, mkv, mov) and audio (mp3, flac, ogg, oga, opus, m4a, wav, aac) in a dialog: click the file name or choose Preview in the row menu. Images have Previous/Next (also Left/Right arrow keys). Whether a video or audio file plays depends on the codecs the browser supports; otherwise the dialog offers to download it.</li>
+      <li>Text editor for small UTF-8 text files (nfo, srt, ass, ssa, vtt, sub, txt, md, log, json, xml, csv, ini, conf, cfg, yml, yaml, m3u, m3u8, cue, lrc): click the name or choose Edit. Limit 1 MiB. Ctrl/Cmd+S saves. Files that use CRLF line endings are saved with CRLF, and a byte order mark is kept. If the file changed on the server after it was opened, the save is refused and the editor offers to reload.</li>
+      <li>API: <code>POST /FileManager/DownloadTickets</code> accepts <code>Inline: true</code> to get a ticket that serves the file inline with its media type (only for the previewable types above; valid 6 hours instead of 2 minutes).</li>
+      <li>API: <code>GET /FileManager/Text?rootId=&amp;path=</code> returns <code>{Path, Content, Modified, Size}</code>.</li>
+      <li>API: <code>PUT /FileManager/Text</code> with body <code>{RootId, Path, Content, ExpectedModified}</code> returns a <code>FileEntry</code>. <code>ExpectedModified</code> must be the <code>Modified</code> value exactly as received.</li>
+      <li>Error codes <code>Unsupported</code> (415: the type cannot be previewed, or the file is not UTF-8 text) and <code>Modified</code> (409: the file changed after it was opened).</li>
+      <li><code>TooLarge</code> (413) also applies to text files over 1 MiB.</li>
+    </ul>
+    <h3>Security</h3>
+    <ul>
+      <li>Inline responses are limited to a fixed list of image, video and audio types and are sent with <code>X-Content-Type-Options: nosniff</code> and a sandboxing Content-Security-Policy. SVG, HTML and other scriptable types are never served inline.</li>
+    </ul>
+
     <h2>0.2.0 - 2027-01-02</h2>
     <h3>Added</h3>
     <ul>
@@ -73,7 +89,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.2.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.3.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

@@ -18,4 +18,10 @@ public sealed class DownloadRequest
     /// </summary>
     [Required]
     public string Path { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the file is shown in the browser
+    /// instead of being saved. Only images, video and audio can be shown.
+    /// </summary>
+    public bool Inline { get; set; }
 }

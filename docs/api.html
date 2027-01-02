@@ -122,10 +122,36 @@
     <h3><code>POST /FileManager/DownloadTickets</code></h3>
     <p>Creates a single-file download ticket. The request body names a file:</p>
     <pre><code>{ "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Path": "films/Example.mkv" }</code></pre>
-    <p>Response: <code>Ticket</code> (random string) and <code>Expires</code> (UTC time, two minutes after creation). The number of live tickets is capped.</p>
+    <p>Response: <code>Ticket</code> (random string) and <code>Expires</code> (UTC time, two minutes after creation, or six hours for an inline ticket). The number of live tickets is capped.</p>
+
+    <p>To get a preview instead, add <code>"Inline": true</code> to the body. The ticket then serves the file inline with its media type. This is only allowed for the previewable image, video and audio types; other types are refused with <code>Unsupported</code>. An inline ticket is valid for six hours.</p>
+    <pre><code>{ "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Path": "films/Example.mkv", "Inline": true }</code></pre>
 
     <h3><code>GET /FileManager/Downloads/{ticket}</code></h3>
-    <p>Returns the file bytes. No session is needed: the ticket is the credential. The ticket is valid for two minutes and for one file. The endpoint supports HTTP <code>Range</code> requests.</p>
+    <p>Returns the file bytes. No session is needed: the ticket is the credential. The ticket is valid for two minutes and for one file, or six hours for an inline ticket. The endpoint supports HTTP <code>Range</code> requests.</p>
+    <p>Inline responses are sent with <code>X-Content-Type-Options: nosniff</code> and a sandboxing Content-Security-Policy. SVG, HTML and other scriptable types are never served inline.</p>
+
+    <h2>Text endpoints</h2>
+    <p>All endpoints in this section require an administrator session. They handle UTF-8 text files up to 1 MiB.</p>
+
+    <h3><code>GET /FileManager/Text?rootId=&amp;path=</code></h3>
+    <p>Reads a text file. Response object: <code>Path</code>, <code>Content</code>, <code>Modified</code> (UTC) and <code>Size</code> (bytes).</p>
+    <pre><code>{
+  "Path": "films/Example.srt",
+  "Content": "1\n00:00:01,000 --&gt; 00:00:02,000\nHello\n",
+  "Modified": "2027-01-02T09:00:00Z",
+  "Size": 52
+}</code></pre>
+
+    <h3><code>PUT /FileManager/Text</code></h3>
+    <p>Saves a text file. <code>ExpectedModified</code> must be the <code>Modified</code> value exactly as received from the read. If the file changed since then, the request fails with <code>Modified</code>. Saving replaces the file with a new file; the owner becomes the Jellyfin user and ACLs and hard links are not preserved. Editing through a symbolic link changes the real file, not the link.</p>
+    <pre><code>{
+  "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f",
+  "Path": "films/Example.srt",
+  "Content": "1\n00:00:01,000 --&gt; 00:00:02,000\nHello, world\n",
+  "ExpectedModified": "2027-01-02T09:00:00Z"
+}</code></pre>
+    <p>Response: the saved file as a <code>FileEntry</code> object. Line endings are saved as CRLF when the file already used CRLF and as LF otherwise, and a byte order mark is kept.</p>
 
     <h2>Errors</h2>
     <p>Errors are returned as RFC 7807 problem JSON. The <code>title</code> field holds the error code.</p>
@@ -149,7 +175,9 @@
         <tr><td><code>NotADirectory</code></td><td>400</td><td>A folder was expected but the path is a file.</td></tr>
         <tr><td><code>NotAFile</code></td><td>400</td><td>A file was expected but the path is a folder.</td></tr>
         <tr><td><code>AlreadyExists</code></td><td>409</td><td>An item with the target name already exists. Retry with <code>KeepBoth</code> or <code>keepBoth=true</code> to use a free name.</td></tr>
-        <tr><td><code>TooLarge</code></td><td>413</td><td>The upload exceeds the maximum upload size.</td></tr>
+        <tr><td><code>TooLarge</code></td><td>413</td><td>The upload exceeds the maximum upload size, or the text file is over 1 MiB.</td></tr>
+        <tr><td><code>Unsupported</code></td><td>415</td><td>The type cannot be previewed, or the file is not UTF-8 text.</td></tr>
+        <tr><td><code>Modified</code></td><td>409</td><td>The file changed after it was opened. Reload it before saving.</td></tr>
         <tr><td><code>TrashUnavailable</code></td><td>409</td><td>The trash of the root cannot be used, for example because the item is on a different file system than its root.</td></tr>
         <tr><td><code>IoError</code></td><td>409</td><td>The file system reported an error during the operation.</td></tr>
       </tbody>
@@ -158,7 +186,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.2.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.3.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

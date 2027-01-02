@@ -44,6 +44,26 @@
     <h2>Download a file</h2>
     <p>To download a file, the page first requests a single-file download ticket. The ticket is valid for two minutes, so your session token never appears in a URL. The download itself uses the ticket as its credential and supports HTTP byte ranges.</p>
 
+    <h2>Preview media</h2>
+    <p>Click the name of an image, video or audio file, or choose <strong>Preview</strong> in the row menu, to open it in a dialog.</p>
+    <ul>
+      <li>Images: jpg, jpeg, png, gif, webp, bmp and avif. Use Previous and Next, or the Left and Right arrow keys, to move between images.</li>
+      <li>Video: mp4, m4v, webm, mkv and mov.</li>
+      <li>Audio: mp3, flac, ogg, oga, opus, m4a, wav and aac.</li>
+    </ul>
+    <p>Whether a video or audio file plays depends on the codecs your browser supports. If it does not, the dialog offers to download the file instead.</p>
+    <p>A preview link works without a login for up to six hours for anyone who has it. It is only handed to the administrator's browser.</p>
+
+    <h2>Edit text files</h2>
+    <p>Click the name of a small text file, or choose <strong>Edit</strong> in the row menu, to open it in the text editor. The editor supports UTF-8 text files up to 1 MiB, such as nfo, srt, ass, ssa, vtt, sub, txt, md, log, json, xml, csv, ini, conf, cfg, yml, yaml, m3u, m3u8, cue and lrc.</p>
+    <ul>
+      <li>Press <strong>Ctrl/Cmd+S</strong> to save.</li>
+      <li>Line endings are saved as CRLF when the file already used CRLF and as LF otherwise, and a byte order mark is kept. A change made by another program is detected through the file modification time.</li>
+      <li>If the file changed on the server after it was opened, the save is refused and the editor offers to reload it.</li>
+    </ul>
+    <p>Saving replaces the file with a new file. The owner, group and permission bits are restored when the server is allowed to; otherwise the new file belongs to the Jellyfin user and gets permissions that are never broader than before, which can remove group access. ACLs and hard links are not preserved. Editing through a symbolic link changes the real file, not the link.</p>
+    <p>Leaving the page while the editor has unsaved changes discards them.</p>
+
     <h2>Create, rename, move and copy</h2>
     <ul>
       <li><strong>New folder</strong> creates a folder in the current folder.</li>
@@ -72,12 +92,12 @@
     <p>Large copies and moves across file systems can take a long time. Keep the page open until the operation finishes.</p>
 
     <h2>What you cannot do yet</h2>
-    <p>Media preview, the text editor, recursive search, zip and unzip are planned for later versions. See the <a href="index.html">overview</a> for the roadmap.</p>
+    <p>Recursive search, zip and unzip are planned for later versions. See the <a href="index.html">overview</a> for the roadmap.</p>
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.2.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.3.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

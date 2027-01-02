@@ -4,6 +4,14 @@ const SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 const SETTINGS_PAGE = 'configurationpage?name=filemanagerconfig';
 const INVALID_NAME_CHARACTERS = /[/\\]/;
 
+const FILE_KINDS = {
+    image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'],
+    video: ['mp4', 'm4v', 'webm', 'mkv', 'mov'],
+    audio: ['mp3', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'wav', 'aac'],
+    text: ['nfo', 'srt', 'ass', 'ssa', 'vtt', 'sub', 'txt', 'md', 'log', 'json', 'xml', 'csv', 'ini', 'conf', 'cfg',
+        'yml', 'yaml', 'm3u', 'm3u8', 'cue', 'lrc']
+};
+
 const collator = new Intl.Collator(undefined, { numeric: true });
 
 const COMPARERS = {
@@ -33,6 +41,17 @@ function formatSize(bytes) {
 
     const digits = unit === 0 ? 0 : 1;
     return `${value.toLocaleString(undefined, { maximumFractionDigits: digits })} ${SIZE_UNITS[unit]}`;
+}
+
+// The kind of preview or editor a file opens in, or null.
+function fileKind(entry) {
+    const dot = entry.Name.lastIndexOf('.');
+    if (entry.IsDirectory || dot < 0) {
+        return null;
+    }
+
+    const extension = entry.Name.slice(dot + 1).toLowerCase();
+    return Object.keys(FILE_KINDS).find((kind) => FILE_KINDS[kind].includes(extension)) ?? null;
 }
 
 function parentPath(path) {
@@ -208,8 +227,14 @@ function createCell(content, className) {
 
 // Dialogs
 
+let dialogCount = 0;
+
 // Resolves to the value returned by submit() when the primary button is used, or to null.
-function openDialog(host, { title, content, confirmLabel, cancelLabel = 'Cancel', submit, onOpen }) {
+// beforeClose() may keep the dialog open when the user dismisses it; onClose() always runs.
+function openDialog(host, {
+    title, content, confirmLabel, cancelLabel = 'Cancel', submit, onOpen,
+    className, extraActions = [], beforeClose, onClose, dismissOnBackdrop = false
+}) {
     // A dialog inside a hidden page would never be shown, nor answered.
     if (host.getClientRects().length === 0) {
         return Promise.resolve(null);
@@ -220,18 +245,44 @@ function openDialog(host, { title, content, confirmLabel, cancelLabel = 'Cancel'
     const form = createElement('form');
     form.noValidate = true;
     const heading = createElement('h3', 'fmDialogTitle', title);
-    heading.id = 'fmDialogTitle';
+    heading.id = `fmDialogTitle${++dialogCount}`;
     dialog.setAttribute('aria-labelledby', heading.id);
+    if (className) {
+        dialog.classList.add(className);
+    }
     const confirm = createRaisedButton(confirmLabel, true);
     confirm.type = 'submit';
     const cancel = createRaisedButton(cancelLabel, false);
     const actions = createElement('div', 'fmDialogActions');
-    actions.append(cancel, confirm);
+    actions.append(...extraActions, cancel, confirm);
     form.append(heading, ...content, actions);
     dialog.append(form);
 
     return new Promise((resolve) => {
         let result = null;
+        let dismissing = false;
+
+        async function dismiss() {
+            if (dismissing) {
+                return;
+            }
+
+            dismissing = true;
+            if (!beforeClose || await beforeClose()) {
+                dialog.close();
+            }
+
+            dismissing = false;
+        }
+
+        // The padding of the dialog also targets it, so the position tells the backdrop apart.
+        const isOnBackdrop = (event) => {
+            const box = dialog.getBoundingClientRect();
+            return event.target === dialog
+                && (event.clientX < box.left || event.clientX > box.right
+                    || event.clientY < box.top || event.clientY > box.bottom);
+        };
+
         form.addEventListener('submit', (event) => {
             event.preventDefault();
             const value = submit();
@@ -240,16 +291,34 @@ function openDialog(host, { title, content, confirmLabel, cancelLabel = 'Cancel'
                 dialog.close();
             }
         });
-        cancel.addEventListener('click', () => dialog.close());
+        cancel.addEventListener('click', dismiss);
         // Keeps the shortcuts of jellyfin-web away from the dialog.
         dialog.addEventListener('keydown', (event) => {
             event.stopPropagation();
             if (event.key === 'Escape') {
                 event.preventDefault();
-                dialog.close();
+                dismiss();
             }
         });
+        dialog.addEventListener('cancel', (event) => {
+            event.preventDefault();
+            dismiss();
+        });
+        if (dismissOnBackdrop) {
+            // A selection dragged out of the dialog must not dismiss it.
+            let pressedOnBackdrop = false;
+            dialog.addEventListener('pointerdown', (event) => {
+                pressedOnBackdrop = isOnBackdrop(event);
+            });
+            dialog.addEventListener('click', (event) => {
+                if (pressedOnBackdrop && isOnBackdrop(event)) {
+                    dismiss();
+                }
+            });
+        }
+
         dialog.addEventListener('close', () => {
+            onClose?.();
             dialog.remove();
             if (opener?.isConnected) {
                 opener.focus();
@@ -259,7 +328,7 @@ function openDialog(host, { title, content, confirmLabel, cancelLabel = 'Cancel'
         });
         host.append(dialog);
         dialog.showModal();
-        onOpen?.({ confirm, cancel });
+        onOpen?.({ dialog, confirm, cancel });
     });
 }
 
@@ -453,6 +522,267 @@ function pickDestination(host, { roots, entry, rootId, move }) {
     });
 }
 
+// Media preview and text editor
+
+function releaseMedia(element) {
+    if (element instanceof HTMLMediaElement) {
+        element.pause();
+        element.removeAttribute('src');
+        element.load();
+    } else {
+        element?.removeAttribute('src');
+    }
+}
+
+// items are the files to move among, starting at index; a single item has no navigation.
+function previewFiles(host, { rootId, items, index, download }) {
+    const stage = createElement('div', 'fmPreview');
+    const message = createElement('p', 'fmDialogError');
+    message.setAttribute('role', 'alert');
+    const navigable = fileKind(items[index]) === 'image';
+    const previous = createRaisedButton('Previous', false);
+    const next = createRaisedButton('Next', false);
+    let media = null;
+    let heading = null;
+    let closeButton = null;
+    let downloadButton = null;
+    let current = index;
+    let requestId = 0;
+
+    async function show(position) {
+        const id = ++requestId;
+        current = position;
+        const entry = items[current];
+        const kind = fileKind(entry);
+        heading.textContent = entry.Name;
+        message.textContent = '';
+        previous.disabled = current === 0;
+        next.disabled = current === items.length - 1;
+        if (document.activeElement === previous && previous.disabled) {
+            (next.disabled ? closeButton : next).focus();
+        } else if (document.activeElement === next && next.disabled) {
+            (previous.disabled ? closeButton : previous).focus();
+        }
+
+        releaseMedia(media);
+        media = null;
+        stage.replaceChildren(createElement('p', 'fmDialogText', 'Loading...'));
+
+        try {
+            const { Ticket } = await postJson('FileManager/DownloadTickets', { RootId: rootId, Path: entry.Path, Inline: true });
+            if (id !== requestId) {
+                return;
+            }
+
+            const element = createElement(kind === 'image' ? 'img' : kind);
+            if (kind === 'image') {
+                element.alt = entry.Name;
+            } else {
+                element.controls = true;
+            }
+
+            element.addEventListener('error', () => {
+                // A released element is no longer on the page.
+                if (element.isConnected) {
+                    stage.replaceChildren(createElement(
+                        'p', 'fmDialogText', 'This browser cannot play this file. Download it instead.'));
+                }
+            });
+            element.src = ApiClient.getUrl(`FileManager/Downloads/${encodeURIComponent(Ticket)}`);
+            media = element;
+            stage.replaceChildren(element);
+        } catch (error) {
+            const text = await errorMessage(error);
+            if (id !== requestId) {
+                return;
+            }
+
+            stage.replaceChildren();
+            message.textContent = text;
+        }
+    }
+
+    function step(offset) {
+        const position = current + offset;
+        if (position >= 0 && position < items.length) {
+            show(position);
+        }
+    }
+
+    previous.addEventListener('click', () => step(-1));
+    next.addEventListener('click', () => step(1));
+
+    return openDialog(host, {
+        title: items[index].Name,
+        content: [stage, message],
+        confirmLabel: 'Download',
+        cancelLabel: 'Close',
+        className: 'fmDialogWide',
+        extraActions: navigable ? [previous, next] : [],
+        dismissOnBackdrop: true,
+        submit: () => {
+            download(rootId, items[current], downloadButton, (text) => {
+                message.textContent = text;
+            });
+            return null;
+        },
+        onOpen: ({ dialog, confirm, cancel }) => {
+            heading = dialog.querySelector('.fmDialogTitle');
+            closeButton = cancel;
+            downloadButton = confirm;
+            if (navigable) {
+                dialog.addEventListener('keydown', (event) => {
+                    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                        event.preventDefault();
+                        step(event.key === 'ArrowLeft' ? -1 : 1);
+                    }
+                });
+            }
+
+            show(current);
+        },
+        onClose: () => {
+            requestId++;
+            releaseMedia(media);
+        }
+    });
+}
+
+function fetchText(rootId, path) {
+    return getJson('FileManager/Text', { rootId, path });
+}
+
+// file is the response of GET Text; onSaved() runs after every successful save.
+function editText(host, { rootId, entry, file, onSaved }) {
+    const label = createElement('label', 'fmField');
+    const textarea = createElement('textarea', 'fmEditor');
+    textarea.rows = 22;
+    textarea.spellcheck = false;
+    textarea.wrap = 'off';
+    label.append(createElement('span', '', 'File content'), textarea);
+    const state = createElement('p', 'fmEditorStatus');
+    state.setAttribute('role', 'status');
+    const message = createElement('p', 'fmDialogError');
+    message.setAttribute('role', 'alert');
+    const reloadButton = createRaisedButton('Reload', false);
+
+    let expectedModified;
+    let size;
+    let savedText;
+    let lineBreak;
+    let saving = false;
+    let saveButton = null;
+
+    const isDirty = () => textarea.value !== savedText;
+
+    function update() {
+        state.textContent = isDirty() ? `${formatSize(size)} - Unsaved changes` : formatSize(size);
+        const disabled = saving || !isDirty();
+        // A disabled button loses the focus, and Escape would then bypass the dialog's handlers.
+        if (disabled && document.activeElement === saveButton) {
+            textarea.focus();
+        }
+
+        saveButton.disabled = disabled;
+    }
+
+    function load(loaded) {
+        expectedModified = loaded.Modified;
+        size = loaded.Size;
+        // A textarea only holds LF, so the original line breaks are restored on save.
+        lineBreak = loaded.Content.includes('\r\n') ? '\r\n' : '\n';
+        textarea.value = loaded.Content;
+        savedText = textarea.value;
+        textarea.setSelectionRange(0, 0);
+        message.textContent = '';
+        reloadButton.hidden = true;
+        update();
+    }
+
+    async function confirmDiscard() {
+        return !isDirty() || confirmAction(host, 'Unsaved changes', 'Discard unsaved changes?', 'Discard');
+    }
+
+    async function save() {
+        if (saving || !isDirty()) {
+            return;
+        }
+
+        const text = textarea.value;
+        saving = true;
+        message.textContent = '';
+        reloadButton.hidden = true;
+        update();
+        try {
+            const saved = await ApiClient.ajax({
+                type: 'PUT',
+                url: ApiClient.getUrl('FileManager/Text'),
+                data: JSON.stringify({
+                    RootId: rootId,
+                    Path: entry.Path,
+                    Content: text.replace(/\n/g, lineBreak),
+                    ExpectedModified: expectedModified
+                }),
+                contentType: 'application/json',
+                dataType: 'json'
+            });
+            expectedModified = saved.Modified;
+            size = saved.Size;
+            savedText = text;
+            onSaved();
+        } catch (error) {
+            const problem = await toProblem(error);
+            const conflict = problem.code === 'Modified';
+            message.textContent = conflict
+                ? 'The file was changed on the server after you opened it.'
+                : problem.message;
+            reloadButton.hidden = !conflict;
+        } finally {
+            saving = false;
+            update();
+        }
+    }
+
+    textarea.addEventListener('input', update);
+    reloadButton.addEventListener('click', async () => {
+        if (!await confirmDiscard()) {
+            return;
+        }
+
+        try {
+            load(await fetchText(rootId, entry.Path));
+            textarea.focus();
+        } catch (error) {
+            message.textContent = await errorMessage(error);
+        }
+    });
+
+    return openDialog(host, {
+        title: entry.Name,
+        content: [label, state, message, reloadButton],
+        confirmLabel: 'Save',
+        cancelLabel: 'Close',
+        className: 'fmDialogWide',
+        dismissOnBackdrop: true,
+        beforeClose: confirmDiscard,
+        submit: () => {
+            save();
+            return null;
+        },
+        onOpen: ({ dialog, confirm }) => {
+            saveButton = confirm;
+            dialog.addEventListener('keydown', (event) => {
+                if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
+                    event.preventDefault();
+                    save();
+                }
+            });
+            load(file);
+            textarea.focus();
+        }
+    });
+}
+
 export default function (view) {
     const rootSelect = view.querySelector('.fmRootSelect');
     const upButton = view.querySelector('.fmUp');
@@ -579,9 +909,8 @@ export default function (view) {
         }
     }
 
-    async function download(entry, button) {
-        const rootId = listing.RootId;
-        showError('');
+    async function download(rootId, entry, button, report = showError) {
+        report('');
         button.disabled = true;
         try {
             const { Ticket } = await postJson('FileManager/DownloadTickets', { RootId: rootId, Path: entry.Path });
@@ -592,10 +921,54 @@ export default function (view) {
             link.click();
             link.remove();
         } catch (error) {
-            showError(await errorMessage(error));
+            report(await errorMessage(error));
         } finally {
             button.disabled = false;
         }
+    }
+
+    // Disabling or re-rendering the control that opened a dialog loses the focus.
+    function restoreRowFocus(name) {
+        if (document.activeElement !== document.body) {
+            return;
+        }
+
+        const row = Array.from(body.children).find((candidate) => candidate.dataset.key === name);
+        row?.querySelector('.fmRowFocus').focus();
+    }
+
+    async function openPreview(entry, rootId) {
+        const isImage = fileKind(entry) === 'image';
+        const items = isImage
+            ? sortEntries(listing.Entries, sort).filter((item) => fileKind(item) === 'image')
+            : [entry];
+        const index = items.findIndex((item) => item.Path === entry.Path);
+        await previewFiles(view, { rootId, items, index, download });
+        restoreRowFocus(entry.Name);
+    }
+
+    async function openEditor(entry, rootId, control) {
+        showError('');
+        control.disabled = true;
+        let file;
+        try {
+            file = await fetchText(rootId, entry.Path);
+        } catch (error) {
+            showError(await errorMessage(error));
+            return;
+        } finally {
+            control.disabled = false;
+            if (document.activeElement === document.body && control.isConnected) {
+                control.focus();
+            }
+        }
+
+        await editText(view, { rootId, entry, file, onSaved: () => refresh() });
+        restoreRowFocus(entry.Name);
+    }
+
+    function openFile(entry, rootId, control) {
+        return fileKind(entry) === 'text' ? openEditor(entry, rootId, control) : openPreview(entry, rootId);
     }
 
     async function createFolder() {
@@ -812,7 +1185,12 @@ export default function (view) {
                 }
             }
 
+            const kind = fileKind(entry);
+            const openAction = kind
+                ? [[kind === 'text' ? 'Edit' : 'Preview', () => openFile(entry, rootId, button)]]
+                : [];
             const items = [
+                ...openAction,
                 ['Rename', () => renameEntry(entry, rootId, button)],
                 ['Move', () => transferEntry(entry, rootId, button, true)],
                 ['Copy', () => transferEntry(entry, rootId, button, false)],
@@ -873,7 +1251,7 @@ export default function (view) {
         const actions = createElement('div', 'fmActions');
         if (!entry.IsDirectory) {
             const button = createIconButton('file_download', 'Download', `Download ${entry.Name}`);
-            button.addEventListener('click', () => download(entry, button));
+            button.addEventListener('click', () => download(rootId, entry, button));
             actions.append(button);
         }
 
@@ -885,9 +1263,16 @@ export default function (view) {
         const container = createElement('div', 'fmNameCell');
         container.append(createIcon(entry.IsDirectory ? 'folder' : 'insert_drive_file'));
 
-        const name = entry.IsDirectory
-            ? createPlainButton(entry.Name, () => openFolder(listing.RootId, entry.Path))
-            : createElement('span', '', entry.Name);
+        let name;
+        if (entry.IsDirectory) {
+            name = createPlainButton(entry.Name, () => openFolder(listing.RootId, entry.Path));
+        } else if (fileKind(entry)) {
+            const rootId = listing.RootId;
+            name = createPlainButton(entry.Name, () => openFile(entry, rootId, name));
+        } else {
+            name = createElement('span', '', entry.Name);
+        }
+
         name.classList.add('fmName');
         container.append(name);
 

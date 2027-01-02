@@ -42,7 +42,9 @@ public sealed class FileManagerExceptionFilterAttribute : ExceptionFilterAttribu
         FileManagerError.RootUnavailable
             or FileManagerError.AlreadyExists
             or FileManagerError.TrashUnavailable
-            or FileManagerError.IoError => StatusCodes.Status409Conflict,
+            or FileManagerError.IoError
+            or FileManagerError.Modified => StatusCodes.Status409Conflict,
+        FileManagerError.Unsupported => StatusCodes.Status415UnsupportedMediaType,
         FileManagerError.TooLarge => StatusCodes.Status413PayloadTooLarge,
         _ => StatusCodes.Status400BadRequest,
     };
