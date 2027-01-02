@@ -25,6 +25,27 @@ function comparablePath(path) {
     return unified.replace(/(?!^)\/+$/, '');
 }
 
+// Form used only to compare where roots lie: one separator, none repeated or trailing.
+function normalizedPath(path) {
+    const unified = /^[A-Za-z]:/.test(path) ? path.replace(/\\/g, '/') : path;
+    return unified.replace(/\/{2,}/g, '/').replace(/\/$/, '');
+}
+
+// Every pair of roots where one is the other or lies inside it.
+function overlappingRoots(roots) {
+    const pairs = [];
+    roots.forEach((first, index) => {
+        roots.slice(index + 1).forEach((second) => {
+            const a = normalizedPath(first.Path);
+            const b = normalizedPath(second.Path);
+            if (a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) {
+                pairs.push([first, second]);
+            }
+        });
+    });
+    return pairs;
+}
+
 async function errorMessage(error) {
     if (error && typeof error.json === 'function') {
         try {
@@ -70,6 +91,7 @@ export default function (view) {
     const list = view.querySelector('.fmRoots');
     const noRoots = view.querySelector('.fmNoRoots');
     const errorBox = view.querySelector('.fmError');
+    const warningBox = view.querySelector('.fmWarning');
     const addButton = view.querySelector('.fmAdd');
     const saveButton = view.querySelector('.fmSave');
     const retention = view.querySelector('.fmRetention');
@@ -90,6 +112,14 @@ export default function (view) {
         errorBox.hidden = !message;
         if (message) {
             errorBox.scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    function showWarning(message) {
+        warningBox.textContent = message;
+        warningBox.hidden = !message;
+        if (message) {
+            warningBox.scrollIntoView({ block: 'nearest' });
         }
     }
 
@@ -175,6 +205,7 @@ export default function (view) {
         saveButton.disabled = true;
         addButton.disabled = true;
         showError('');
+        showWarning('');
         Dashboard.showLoadingMsg();
         try {
             config = await ApiClient.getPluginConfiguration(PLUGIN_ID);
@@ -191,6 +222,7 @@ export default function (view) {
     async function save() {
         const errors = validate();
         showError(errors.join('\n'));
+        showWarning('');
         if (errors.length > 0) {
             return;
         }
@@ -200,6 +232,9 @@ export default function (view) {
             Name: row.name.value.trim(),
             Path: row.path.value.trim()
         }));
+        showWarning(overlappingRoots(config.Roots)
+            .map(([first, second]) => t('config.rootsOverlap', { first: first.Name, second: second.Name }))
+            .join('\n'));
         config.TrashRetentionDays = Number(retention.value);
         config.MaxUploadSizeMiB = Number(maxUpload.value);
         config.MaxExtractSizeMiB = Number(maxExtract.value);

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using Jellyfin.Plugin.FileManager.Security;
 
 namespace Jellyfin.Plugin.FileManager.Services;
@@ -30,6 +31,13 @@ internal static class EntryOperations
     internal const int MaxDepth = 256;
 
     private const int MaxNameAttempts = 10000;
+
+    /// <summary>
+    /// How often an emptied folder is tried again, and how long to wait in between.
+    /// </summary>
+    private const int MaxRemovalRetries = 15;
+
+    private static readonly TimeSpan RemovalRetryDelay = TimeSpan.FromMilliseconds(100);
 
     /// <summary>
     /// The longest temporary name accepted by common file systems, in bytes.
@@ -134,11 +142,35 @@ internal static class EntryOperations
     /// Creates a folder whose parent exists.
     /// </summary>
     /// <param name="folder">The folder to create.</param>
+    /// <exception cref="FileManagerException">Something already exists at the path.</exception>
     internal static void CreateDirectory(ResolvedPath folder)
     {
         PathGuard.VerifyParentUnchanged(folder);
-        Directory.CreateDirectory(folder.FullPath);
+        NewFolder.Create(folder.FullPath, isPrivate: false);
         PathGuard.VerifyUnchanged(folder);
+    }
+
+    /// <summary>
+    /// Creates a folder whose parent exists, unless it is already there.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <exception cref="FileManagerException">The name belongs to something else.</exception>
+    internal static void EnsureDirectory(ResolvedPath folder)
+    {
+        if (FindAttributes(folder.FullPath) is null)
+        {
+            try
+            {
+                CreateDirectory(folder);
+            }
+            catch (FileManagerException ex) when (ex.Error == FileManagerError.AlreadyExists)
+            {
+                // Somebody else was faster.
+            }
+        }
+
+        PathGuard.VerifyUnchanged(folder);
+        RequireDirectory(folder);
     }
 
     /// <summary>
@@ -149,17 +181,37 @@ internal static class EntryOperations
     internal static void CreatePrivateDirectory(ResolvedPath folder)
     {
         PathGuard.VerifyParentUnchanged(folder);
-        RequireFree(folder, keepBoth: false);
-        if (OperatingSystem.IsWindows())
+        NewFolder.Create(folder.FullPath, isPrivate: true);
+        PathGuard.VerifyLastComponent(folder);
+    }
+
+    /// <summary>
+    /// Checks whether a path holds what was written there. Links are not followed.
+    /// </summary>
+    /// <param name="path">The absolute path. The caller checks the folder containing it.</param>
+    /// <param name="length">The size of the file, or null for a folder.</param>
+    /// <returns><c>true</c> if a file of this size or a folder exists at the path.</returns>
+    internal static bool Holds(string path, long? length)
+    {
+        if (FindAttributes(path) is not { } attributes)
         {
-            Directory.CreateDirectory(folder.FullPath);
-        }
-        else
-        {
-            Directory.CreateDirectory(folder.FullPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            return false;
         }
 
-        PathGuard.VerifyLastComponent(folder);
+        if (length is null)
+        {
+            return IsRealDirectory(attributes);
+        }
+
+        try
+        {
+            return (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0
+                && new FileInfo(path).Length == length;
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -248,7 +300,7 @@ internal static class EntryOperations
     internal static void DeleteSingle(ResolvedPath entry, FileAttributes attributes)
     {
         PathGuard.VerifyParentUnchanged(entry);
-        DeleteInVerifiedFolder(entry, attributes);
+        DeleteInVerifiedFolder(entry, attributes, emptied: true);
     }
 
     /// <summary>
@@ -257,12 +309,13 @@ internal static class EntryOperations
     /// </summary>
     /// <param name="entry">The entry to delete.</param>
     /// <param name="attributes">The attributes of the entry.</param>
-    internal static void DeleteInVerifiedFolder(ResolvedPath entry, FileAttributes attributes)
+    /// <param name="emptied">Whether the contents of a folder were just deleted, so that it is expected to be empty.</param>
+    internal static void DeleteInVerifiedFolder(ResolvedPath entry, FileAttributes attributes, bool emptied)
     {
         // Windows removes links to folders like folders, Unix removes every link like a file.
         if (IsRealDirectory(attributes) || (OperatingSystem.IsWindows() && attributes.HasFlag(FileAttributes.Directory)))
         {
-            Directory.Delete(entry.FullPath, recursive: false);
+            DeleteFolder(entry.FullPath, emptied ? MaxRemovalRetries : 0);
         }
         else
         {
@@ -326,7 +379,28 @@ internal static class EntryOperations
             }
         }
 
-        DeleteInVerifiedFolder(entry, attributes);
+        DeleteInVerifiedFolder(entry, attributes, emptied: true);
+    }
+
+    // On SMB, a deleted file stays in its folder until nobody has it open anymore.
+    // That includes programs the server just started, which for a moment share
+    // every file it has open.
+    private static void DeleteFolder(string path, int retries)
+    {
+        const int NotEmpty = 39;
+
+        while (true)
+        {
+            try
+            {
+                Directory.Delete(path, recursive: false);
+                return;
+            }
+            catch (IOException ex) when (retries-- > 0 && OperatingSystem.IsLinux() && ex.HResult == NotEmpty)
+            {
+                Thread.Sleep(RemovalRetryDelay);
+            }
+        }
     }
 
     private static string NumberedName(string name, bool isDirectory, int number)

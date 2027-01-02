@@ -11,6 +11,8 @@ namespace Jellyfin.Plugin.FileManager.Services;
 /// </summary>
 internal sealed class StagedEntry
 {
+    // What was written, as paths below the temporary one with the sizes of files.
+    private readonly List<(string Path, long? Length)> _written = [];
     private bool _belongsToSomeoneElse;
 
     private StagedEntry(ResolvedPath path)
@@ -49,6 +51,7 @@ internal sealed class StagedEntry
         try
         {
             await write(staging).ConfigureAwait(false);
+            staging.RequireComplete();
 
             // Same folder, so never a different file system.
             return EntryOperations.MoveInto(staging.Path, folder, name, isDirectory, keepBoth, EntryMover.Move)
@@ -87,13 +90,24 @@ internal sealed class StagedEntry
     }
 
     /// <summary>
-    /// Creates a file at the temporary path or below it.
+    /// Creates a file at the temporary path or below it. Once it is complete, it
+    /// has to be reported with <see cref="FileWritten"/>.
     /// </summary>
     /// <param name="target">The file to create.</param>
     /// <returns>The open file.</returns>
     internal FileStream CreateFile(ResolvedPath target)
     {
         return Create(target, () => SafeFile.CreateNew(target));
+    }
+
+    /// <summary>
+    /// Records that a file is complete.
+    /// </summary>
+    /// <param name="target">The file.</param>
+    /// <param name="length">The number of bytes written.</param>
+    internal void FileWritten(ResolvedPath target, long length)
+    {
+        _written.Add((Below(target), length));
     }
 
     /// <summary>
@@ -107,6 +121,26 @@ internal sealed class StagedEntry
             EntryOperations.CreatePrivateDirectory(target);
             return true;
         });
+        _written.Add((Below(target), null));
+    }
+
+    // Another program may have deleted or moved something in the meantime. What
+    // gets the final name has to be complete, all the more if the original is
+    // deleted afterwards.
+    private void RequireComplete()
+    {
+        PathGuard.VerifyUnchanged(Path);
+        if (!_written.TrueForAll(item => EntryOperations.Holds(Path.FullPath + item.Path, item.Length)))
+        {
+            throw new FileManagerException(
+                FileManagerError.IoError,
+                "Part of the result was removed or changed by another program before it was complete.");
+        }
+    }
+
+    private string Below(ResolvedPath target)
+    {
+        return target.FullPath[Path.FullPath.Length..];
     }
 
     // If the temporary name was already taken, it must not be cleaned up.

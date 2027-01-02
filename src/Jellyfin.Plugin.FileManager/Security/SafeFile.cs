@@ -150,7 +150,9 @@ public static class SafeFile
         }
     }
 
-    // The runtime library would wait forever for a writer when the path is a named pipe.
+    // The runtime library would wait forever for a writer when the path is a named pipe,
+    // and treats devices like regular files.
+    [SupportedOSPlatform("linux")]
     private static FileStream OpenReadOnLinux(ResolvedPath path)
     {
         SafeFileHandle handle;
@@ -166,7 +168,9 @@ public static class SafeFile
         try
         {
             Verify(handle, path);
-            if (Directory.Exists(HandlePath.DescriptorPath(handle)))
+
+            // Old sandboxes forbid asking for the type. Folders and pipes can be told apart without it.
+            if (!(FileStatus.IsRegular(handle) ?? !Directory.Exists(HandlePath.DescriptorPath(handle))))
             {
                 throw NotRegular();
             }

@@ -30,9 +30,10 @@ public sealed class FileBrowserService
     /// <returns>The roots with their availability.</returns>
     public IReadOnlyList<RootInfo> GetRoots()
     {
-        return _rootProvider.GetRoots()
+        var roots = _rootProvider.GetRoots();
+        return roots
             .Where(root => !string.IsNullOrWhiteSpace(root.Id))
-            .Select(root => new RootInfo(root.Id, root.Name, root.Path, IsAvailable(root)))
+            .Select(root => new RootInfo(root.Id, root.Name, root.Path, IsAvailable(root, roots)))
             .ToList();
     }
 
@@ -45,28 +46,19 @@ public sealed class FileBrowserService
     /// <exception cref="FileManagerException">The folder cannot be listed.</exception>
     public DirectoryListing List(string rootId, string? relativePath)
     {
-        var root = _rootProvider.FindRoot(rootId);
-        var resolved = PathGuard.Resolve(root, relativePath);
-        EntryOperations.RequireDirectory(resolved);
-
-        try
+        return FileSystemErrors.Run(() =>
         {
+            var root = _rootProvider.FindRoot(rootId);
+            var resolved = PathGuard.Resolve(root, relativePath);
+            EntryOperations.RequireDirectory(resolved);
+
             var entries = new DirectoryInfo(resolved.FullPath)
                 .EnumerateFileSystemInfos("*", EntryOperations.EnumerateEverything)
-                .Where(info => !PathGuard.IsInTrash(resolved.Child(info.Name)))
+                .Where(info => !PathGuard.IsTrashName(info.Name))
                 .Select(info => EntryFactory.Create(root, resolved.RelativePath, info))
                 .ToList();
             return new DirectoryListing(resolved.RootId, resolved.RelativePath, entries);
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            throw new FileManagerException(FileManagerError.AccessDenied, "Access to the folder is denied.", ex);
-        }
-        catch (DirectoryNotFoundException ex)
-        {
-            // The folder was removed while it was being listed.
-            throw new FileManagerException(FileManagerError.NotFound, "The folder does not exist.", ex);
-        }
+        });
     }
 
     /// <summary>
@@ -78,11 +70,11 @@ public sealed class FileBrowserService
     /// <exception cref="FileManagerException">The folder or its volume cannot be read.</exception>
     public VolumeSpace GetSpace(string rootId, string? relativePath)
     {
-        var resolved = PathGuard.Resolve(_rootProvider.FindRoot(rootId), relativePath);
-        EntryOperations.RequireDirectory(resolved);
-
         return FileSystemErrors.Run(() =>
         {
+            var resolved = PathGuard.Resolve(_rootProvider.FindRoot(rootId), relativePath);
+            EntryOperations.RequireDirectory(resolved);
+
             try
             {
                 // On Unix this queries the file system holding the path itself, so
@@ -107,9 +99,12 @@ public sealed class FileBrowserService
     /// <exception cref="FileManagerException">The path is not a readable file inside the root.</exception>
     public ResolvedPath ResolveFile(string rootId, string? relativePath)
     {
-        var resolved = PathGuard.Resolve(_rootProvider.FindRoot(rootId), relativePath);
-        EntryOperations.RequireFile(resolved);
-        return resolved;
+        return FileSystemErrors.Run(() =>
+        {
+            var resolved = PathGuard.Resolve(_rootProvider.FindRoot(rootId), relativePath);
+            EntryOperations.RequireFile(resolved);
+            return resolved;
+        });
     }
 
     /// <summary>
@@ -125,10 +120,11 @@ public sealed class FileBrowserService
         return (resolved, SafeFile.OpenRead(resolved));
     }
 
-    private static bool IsAvailable(RootFolder root)
+    private static bool IsAvailable(RootFolder root, IReadOnlyList<RootFolder> roots)
     {
         try
         {
+            PathGuard.RequireOutsideTrash(root, roots);
             PathGuard.Resolve(root, null);
             return true;
         }

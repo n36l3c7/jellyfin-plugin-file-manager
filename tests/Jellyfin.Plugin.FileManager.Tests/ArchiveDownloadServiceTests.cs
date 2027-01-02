@@ -75,14 +75,14 @@ public sealed class ArchiveDownloadServiceTests : IDisposable
     {
         _root.Name = rootName;
         _temp.CreateFile("a/.Trash/secret");
-        _temp.CreateFile("a/x/.trash/kept");
+        _temp.CreateFile("a/x/.trash/secret");
 
         var (archive, skipped) = await WriteAsync(null);
         using (archive)
         {
             Assert.Equal(0, skipped);
             Assert.Equal(
-                [expected + "/", expected + "/x/", expected + "/x/.trash/", expected + "/x/.trash/kept"],
+                [expected + "/", expected + "/x/"],
                 Names(archive));
         }
     }
@@ -150,7 +150,7 @@ public sealed class ArchiveDownloadServiceTests : IDisposable
     [Fact]
     public async Task Backslashes_CannotSplitAName()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no such names.");
+        FileSystemFeatures.RequireBackslashNames();
         _temp.CreateFile("a/x/..\\..\\evil");
 
         var (archive, _) = await WriteAsync("x");

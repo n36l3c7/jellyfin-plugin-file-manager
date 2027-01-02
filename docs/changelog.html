@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Changelog - Jellyfin File Manager</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -31,6 +32,35 @@
 
     <h2>Unreleased</h2>
     <p>No unreleased changes.</p>
+
+    <h2>1.0.0 - 2027-01-02</h2>
+    <h3>Added</h3>
+    <ul>
+      <li>A warning in the settings about roots that contain the server's own folders or overlap.</li>
+      <li>Icons by file type, with a colour for each kind.</li>
+      <li>Empty folders, empty searches and the empty trash show a hint and the next actions.</li>
+      <li>Loading placeholders, and short transitions that respect the reduced motion setting.</li>
+      <li>Three tile sizes in grid view.</li>
+      <li>An icon for the plugin in the Jellyfin catalog.</li>
+    </ul>
+    <h3>Changed</h3>
+    <ul>
+      <li>The HTTP API and the configuration format are now stable: breaking changes need a new major version.</li>
+    </ul>
+    <h3>Fixed</h3>
+    <ul>
+      <li>A move of a folder to another volume could delete the originals although the copy was incomplete, when the destination or its temporary <code>.part</code> folder was deleted or renamed during the move. Originals are now removed only when their copy exists, and a staged result is checked before it is published.</li>
+      <li>Saving text files and extracting archives failed on SMB shares; moving and renaming failed on NFS. The plugin is now tested on SMB 3.0, NFSv3 and NFSv4.2 mounts.</li>
+      <li>A file with a modification time outside the supported range made its folder unusable. Such times are shown as 1970-01-01.</li>
+      <li>A failed read of a folder, such as a stale network handle, is reported as an error message instead of a server error.</li>
+    </ul>
+    <h3>Security</h3>
+    <ul>
+      <li>The name <code>.trash</code> is reserved at any depth, so a root inside another root no longer exposes its trash.</li>
+      <li>Device files and other special files are refused instead of being read as regular files.</li>
+      <li>Drags started in another tab are ignored.</li>
+      <li>The release workflow builds with a read-only token and publishes in a separate job.</li>
+    </ul>
 
     <h2>0.9.0 - 2027-01-02</h2>
     <h3>Added</h3>
@@ -166,7 +196,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.9.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 1.0.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

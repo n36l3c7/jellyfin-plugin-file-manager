@@ -26,7 +26,7 @@ internal static class EntryFactory
             ? DescribeLinkTarget(root, path)
             : (info is DirectoryInfo, ReadSize(info));
         var mode = isLink ? null : ReadMode(info);
-        return new FileEntry(info.Name, path, isDirectory, isLink, size, info.LastWriteTimeUtc, mode);
+        return new FileEntry(info.Name, path, isDirectory, isLink, size, FileTimes.ModifiedOf(info), mode);
     }
 
     /// <summary>

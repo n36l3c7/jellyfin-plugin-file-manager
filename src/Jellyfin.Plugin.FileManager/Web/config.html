@@ -6,6 +6,7 @@
         #fileManagerConfigPage .fmRootPath { flex: 3 1 18em; }
         #fileManagerConfigPage .fmRemove { margin-bottom: 1.8em; }
         #fileManagerConfigPage .fmError { border: 1px solid rgba(220, 60, 60, 0.9); background: rgba(220, 60, 60, 0.15); border-radius: 0.3em; padding: 0.8em 1em; margin: 1em 0; white-space: pre-line; }
+        #fileManagerConfigPage .fmNote, #fileManagerConfigPage .fmWarning { border: 1px solid rgba(220, 160, 40, 0.9); background: rgba(220, 160, 40, 0.15); border-radius: 0.3em; padding: 0.8em 1em; margin: 1em 0; white-space: pre-line; }
         #fileManagerConfigPage button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
     </style>
     <div data-role="content">
@@ -17,8 +18,12 @@
                         The file manager can only reach the folders listed here and their contents.
                         Enter absolute paths as seen by the server. If Jellyfin runs under Docker, use the paths inside the container.
                     </div>
+                    <div class="fmNote" data-i18n="config.rootsWarning">
+                        Do not add folders that contain the Jellyfin configuration, data or cache folders, or the whole file system: the file manager could then change the server's own files. Avoid roots inside other roots.
+                    </div>
                 </div>
                 <div class="fmError" role="alert" hidden></div>
+                <div class="fmWarning" role="status" hidden></div>
                 <div class="fmRoots"></div>
                 <p class="fmNoRoots fieldDescription" hidden data-i18n="config.noFolders">No folders configured yet.</p>
                 <div>

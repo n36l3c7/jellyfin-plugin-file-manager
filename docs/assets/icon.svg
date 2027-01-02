@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="File Manager">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8e6bd8"/>
+      <stop offset="1" stop-color="#2aa7d6"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="104" fill="#15171c"/>
+  <path d="M96 176c0-22 18-40 40-40h84c11 0 21 4 28 12l26 28h102c22 0 40 18 40 40v24H96z" fill="url(#g)" opacity="0.55"/>
+  <path d="M96 232c0-13 11-24 24-24h272c13 0 24 11 24 24v112c0 22-18 40-40 40H136c-22 0-40-18-40-40z" fill="url(#g)"/>
+  <g fill="#15171c" opacity="0.9">
+    <rect x="148" y="262" width="60" height="44" rx="8"/>
+    <rect x="226" y="262" width="60" height="44" rx="8"/>
+    <rect x="304" y="262" width="60" height="44" rx="8"/>
+    <rect x="148" y="322" width="216" height="14" rx="7"/>
+  </g>
+</svg>

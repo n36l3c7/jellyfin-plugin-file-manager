@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Jellyfin.Plugin.FileManager.Configuration;
@@ -106,13 +107,13 @@ public sealed class FileBrowserServiceTests : IDisposable
     [Theory]
     [InlineData(".trash")]
     [InlineData(".Trash")]
-    public void List_HidesTheTrashOnlyAtRootLevel(string name)
+    public void List_HidesTheTrashAtEveryLevel(string name)
     {
         _temp.CreateDirectory(name);
-        _temp.CreateDirectory("dir", ".trash");
+        _temp.CreateDirectory("dir", name);
 
         Assert.Equal("dir", Assert.Single(_service.List("media", null).Entries).Name);
-        Assert.Equal(".trash", Assert.Single(_service.List("media", "dir").Entries).Name);
+        Assert.Empty(_service.List("media", "dir").Entries);
     }
 
     [Fact]
@@ -147,6 +148,24 @@ public sealed class FileBrowserServiceTests : IDisposable
     }
 
     [Fact]
+    public void FileSystemErrors_AreTranslatedByEveryOperation()
+    {
+        // Stands for a stale handle of a network share, which can show up at any step.
+        var service = new FileBrowserService(new FailingRootProvider());
+
+        foreach (var action in new Action[]
+        {
+            () => service.List("media", null),
+            () => service.GetSpace("media", null),
+            () => service.ResolveFile("media", "file"),
+            () => service.OpenFile("media", "file"),
+        })
+        {
+            Assert.Equal(FileManagerError.IoError, Assert.Throws<FileManagerException>(action).Error);
+        }
+    }
+
+    [Fact]
     public void List_OnWindows_ReportsNoMode()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows only.");
@@ -158,7 +177,7 @@ public sealed class FileBrowserServiceTests : IDisposable
     [Fact]
     public void ListAndSearch_OnUnix_ReportTheModeOfEntriesThatAreNotLinks()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix only.");
+        FileSystemFeatures.RequireUnixModes();
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(
@@ -229,5 +248,10 @@ public sealed class FileBrowserServiceTests : IDisposable
 
         Assert.Equal("dir/file.txt", path.RelativePath);
         Assert.Equal("hello", reader.ReadToEnd());
+    }
+
+    private sealed class FailingRootProvider : IRootProvider
+    {
+        public IReadOnlyList<RootFolder> GetRoots() => throw new IOException("Stale file handle");
     }
 }

@@ -164,7 +164,7 @@ public sealed partial class ArchiveDownloadService
         budget.CountName(entryName);
         budget.CountItems(names!.Length);
         var entry = archive.CreateEntry(entryName + "/", CompressionLevel.NoCompression);
-        entry.LastWriteTime = ToTimestamp(Directory.GetLastWriteTime(source.FullPath));
+        entry.LastWriteTime = ToTimestamp(FileTimes.ModifiedOf(new DirectoryInfo(source.FullPath)));
 
         var skipped = 0;
         foreach (var name in names)
@@ -179,7 +179,7 @@ public sealed partial class ArchiveDownloadService
     {
         // Media is already compressed.
         var entry = archive.CreateEntry(entryName, CompressionLevel.NoCompression);
-        entry.LastWriteTime = ToTimestamp(File.GetLastWriteTime(file.SafeFileHandle));
+        entry.LastWriteTime = ToTimestamp(FileTimes.ModifiedOf(file.SafeFileHandle));
         var content = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using (content.ConfigureAwait(false))
         {
@@ -191,18 +191,19 @@ public sealed partial class ArchiveDownloadService
     {
         EntryOperations.RequireDepth(depth);
         PathGuard.VerifyUnchanged(folder);
-        var isRoot = PathGuard.IsRoot(folder);
 
         // One more than allowed is enough to notice that there are too many.
         return Directory.EnumerateFileSystemEntries(folder.FullPath, "*", EntryOperations.EnumerateEverything)
             .Select(path => Path.GetFileName(path))
-            .Where(name => !isRoot || !PathGuard.IsInTrash(folder.Child(name)))
+            .Where(name => !PathGuard.IsTrashName(name))
             .Take(budget.RemainingItems + 1)
             .ToArray();
     }
 
-    private static DateTimeOffset ToTimestamp(DateTime modified)
+    // Archives store local times.
+    private static DateTimeOffset ToTimestamp(DateTime modifiedUtc)
     {
+        var modified = modifiedUtc.ToLocalTime();
         return new DateTimeOffset(modified < MinTimestamp ? MinTimestamp : modified > MaxTimestamp ? MaxTimestamp : modified);
     }
 

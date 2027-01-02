@@ -74,7 +74,7 @@ public sealed class PathGuardTests : IDisposable
     [Fact]
     public void Resolve_Backslash_IsPartOfTheFileNameOnUnix()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Backslash is a file name character only on Unix.");
+        FileSystemFeatures.RequireBackslashNames();
 
         var resolved = PathGuard.Resolve(_root, "a\\b/c");
 
@@ -329,13 +329,23 @@ public sealed class PathGuardTests : IDisposable
     {
         AssertRejected(_root, ".TRASH/a", FileManagerError.InvalidPath);
         AssertEntryRejected(".Trash", FileManagerError.InvalidPath);
-        Assert.Throws<FileManagerException>(() => PathGuard.ValidateName(".Trash", atRootLevel: true));
+        Assert.Throws<FileManagerException>(() => PathGuard.ValidateName(".Trash"));
     }
 
     [Fact]
-    public void Resolve_TrashNameBelowTheRootLevel_IsAllowed()
+    public void Resolve_TrashNameBelowTheRootLevel_Throws()
     {
-        Assert.Equal("dir/.trash", PathGuard.Resolve(_root, "dir/.trash").RelativePath);
+        AssertRejected(_root, "dir/.trash", FileManagerError.InvalidPath);
+        AssertRejected(_root, "dir/sub/.Trash/file", FileManagerError.InvalidPath);
+        AssertEntryRejected("dir/.trash", FileManagerError.InvalidPath);
+    }
+
+    [Fact]
+    public void Resolve_LinkToTrashBelowTheRootLevel_Throws()
+    {
+        Links.Directory(Path.Combine(_rootPath, "link"), _temp.CreateDirectory("root", "dir", ".trash", "item"));
+
+        AssertRejected(_root, "link", FileManagerError.InvalidPath);
     }
 
     [Fact]
@@ -385,7 +395,7 @@ public sealed class PathGuardTests : IDisposable
     [InlineData("\u00E8\u65E5\u672C")]
     public void ValidateName_Allowed(string name)
     {
-        PathGuard.ValidateName(name, atRootLevel: true);
+        PathGuard.ValidateName(name);
     }
 
     [Theory]
@@ -424,11 +434,9 @@ public sealed class PathGuardTests : IDisposable
     }
 
     [Fact]
-    public void ValidateName_Trash_IsReservedAtRootLevelOnly()
+    public void ValidateName_Trash_IsReserved()
     {
-        PathGuard.ValidateName(".trash");
-
-        var exception = Assert.Throws<FileManagerException>(() => PathGuard.ValidateName(".trash", atRootLevel: true));
+        var exception = Assert.Throws<FileManagerException>(() => PathGuard.ValidateName(".trash"));
         Assert.Equal(FileManagerError.InvalidName, exception.Error);
     }
 

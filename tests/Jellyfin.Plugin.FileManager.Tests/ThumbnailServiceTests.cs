@@ -493,7 +493,7 @@ public sealed class ThumbnailServiceTests : IDisposable
     [Fact]
     public async Task CacheFolders_ArePrivate()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix only.");
+        FileSystemFeatures.RequireUnixModes();
         _temp.CreateFile("a/x.png", "image");
 
         await GetAsync("x.png");

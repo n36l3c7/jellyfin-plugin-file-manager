@@ -117,6 +117,8 @@ public sealed class SafeFileTests : IDisposable
             return;
         }
 
+        FileSystemFeatures.RequireUnixModes();
+
         using var stream = SafeFile.CreateNew(PathGuard.Resolve(_root, "file"));
 
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(stream.SafeFileHandle));

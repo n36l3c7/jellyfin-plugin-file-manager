@@ -120,7 +120,9 @@ public sealed class SearchServiceTests : IDisposable
         _temp.CreateFile($"a/{name}/trash item");
         _temp.CreateFile("a/x/.trash/trash item");
 
-        Assert.Equal(["x/.trash", "x/.trash/trash item"], Search("trash").Entries.Select(entry => entry.Path));
+        _temp.CreateFile("a/x/trash can");
+
+        Assert.Equal(["x/trash can"], Search("trash").Entries.Select(entry => entry.Path));
     }
 
     [Fact]

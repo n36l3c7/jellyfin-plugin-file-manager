@@ -165,7 +165,7 @@ public sealed partial class ThumbnailService : IDisposable
 
     private static SourceVersion ReadVersion(FileStream file)
     {
-        return new SourceVersion(RandomAccess.GetLength(file.SafeFileHandle), File.GetLastWriteTimeUtc(file.SafeFileHandle));
+        return new SourceVersion(RandomAccess.GetLength(file.SafeFileHandle), FileTimes.ModifiedOf(file.SafeFileHandle));
     }
 
     private static FileManagerException Unsupported(Exception? cause = null)

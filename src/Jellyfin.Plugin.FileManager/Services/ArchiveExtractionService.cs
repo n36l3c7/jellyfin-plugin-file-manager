@@ -104,7 +104,7 @@ public sealed class ArchiveExtractionService
             var folder = PathGuard.Resolve(destinationRoot, destinationPath);
             EntryOperations.RequireDirectory(folder);
             var name = archiveName[..^ArchiveExtension.Length];
-            PathGuard.ValidateName(name, PathGuard.IsRoot(folder));
+            PathGuard.ValidateName(name);
             EntryOperations.RequireFree(folder.Child(name), keepBoth);
 
             try
@@ -272,6 +272,8 @@ public sealed class ArchiveExtractionService
             EntryOperations.BestEffort(() => File.SetLastWriteTimeUtc(output.SafeFileHandle, item.Entry.LastWriteTime.UtcDateTime));
         }
 
+        // Checked against the number of extracted bytes.
+        staging.FileWritten(target, item.Entry.Length);
         FileExtracted?.Invoke(target);
     }
 

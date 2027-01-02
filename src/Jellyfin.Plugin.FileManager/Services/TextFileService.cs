@@ -98,7 +98,7 @@ public sealed class TextFileService
 
     private static DateTimeOffset ModifiedOf(FileStream stream)
     {
-        return File.GetLastWriteTimeUtc(stream.SafeFileHandle);
+        return FileTimes.ModifiedOf(stream.SafeFileHandle);
     }
 
     private static byte[] ReadAll(FileStream stream)
@@ -187,17 +187,21 @@ public sealed class TextFileService
             throw Changed();
         }
 
-        RequireUnchanged(info.LastWriteTimeUtc, expected);
+        RequireUnchanged(FileTimes.ModifiedOf(info), expected);
     }
 
     // Times only ever grow, so none comes back after several saves. The clock of a
     // file system can be coarse or behind the time of the previous version.
-    private static void EnsureNewerTime(FileStream staged, DateTimeOffset previous)
+    // Returns the time of the new version.
+    private static DateTime EnsureNewerTime(FileStream staged, ResolvedPath staging, DateTimeOffset previous)
     {
-        if (ModifiedOf(staged) <= previous)
+        var step = TimeSpan.FromSeconds(2);
+        if (ModifiedOf(staged) <= previous && previous < DateTimeOffset.MaxValue - step)
         {
-            File.SetLastWriteTimeUtc(staged.SafeFileHandle, previous.UtcDateTime.AddSeconds(2));
+            FileTimes.SetModified(staged, staging, previous.UtcDateTime + step);
         }
+
+        return ModifiedOf(staged).UtcDateTime;
     }
 
     private static void RemoveStaging(ResolvedPath staging)
@@ -242,6 +246,7 @@ public sealed class TextFileService
     {
         long previousLength;
         long size;
+        DateTime modified;
         try
         {
             // Closed before the replacement, which Windows refuses for open files.
@@ -256,15 +261,20 @@ public sealed class TextFileService
                 var bytes = Encode(content, existing);
                 size = bytes.Length;
 
-                using var output = SafeFile.CreateNew(staging);
-                output.Write(bytes);
-                output.Flush();
-                EnsureNewerTime(output, expectedModified);
-                TransferAccessRights(input, output);
-                output.Flush(flushToDisk: true);
+                using (var output = SafeFile.CreateNew(staging))
+                {
+                    output.Write(bytes);
+                    output.Flush(flushToDisk: true);
+                }
+
+                // A file server sets the final time when the file is closed, by its own
+                // clock. Only opening the file again is sure to show that time: for a
+                // moment, the path still has a provisional one.
+                using var staged = SafeFile.OpenRead(staging);
+                modified = EnsureNewerTime(staged, staging, expectedModified);
+                TransferAccessRights(input, staged);
             }
 
-            var modified = File.GetLastWriteTimeUtc(staging.FullPath);
             Staged?.Invoke();
 
             PathGuard.VerifyParentUnchanged(file);
@@ -281,11 +291,11 @@ public sealed class TextFileService
         }
     }
 
-    private static void TransferAccessRights(FileStream input, FileStream output)
+    private static void TransferAccessRights(FileStream original, FileStream replacement)
     {
         try
         {
-            FileAccessRights.Transfer(input.SafeFileHandle, output.SafeFileHandle);
+            FileAccessRights.Transfer(original.SafeFileHandle, replacement.SafeFileHandle);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

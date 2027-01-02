@@ -174,11 +174,13 @@ public sealed partial class TrashService
     public int PurgeExpired(TimeSpan retention, DateTimeOffset now)
     {
         var purged = 0;
-        foreach (var root in _rootProvider.GetRoots().Where(root => !string.IsNullOrWhiteSpace(root.Id)))
+        var roots = _rootProvider.GetRoots();
+        foreach (var root in roots.Where(root => !string.IsNullOrWhiteSpace(root.Id)))
         {
             IReadOnlyList<TrashItem> items;
             try
             {
+                PathGuard.RequireOutsideTrash(root, roots);
                 items = FileSystemErrors.Run(() => ListItems(root));
             }
             catch (FileManagerException ex)
@@ -274,12 +276,7 @@ public sealed partial class TrashService
         {
             walked = walked.Length == 0 ? segment : walked + "/" + segment;
             folder = PathGuard.Resolve(root, walked);
-            if (EntryOperations.FindAttributes(folder.FullPath) is null)
-            {
-                EntryOperations.CreateDirectory(folder);
-            }
-
-            EntryOperations.RequireDirectory(folder);
+            EntryOperations.EnsureDirectory(folder);
         }
 
         return folder;
@@ -296,7 +293,7 @@ public sealed partial class TrashService
     private TrashItem Store(RootFolder root, ResolvedPath entry, Metadata metadata)
     {
         var trash = PathGuard.ResolveTrash(root);
-        EntryOperations.CreateDirectory(trash);
+        EntryOperations.EnsureDirectory(trash);
 
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(IdLength / 2));
         var folder = trash.Child(id);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Jellyfin.Plugin.FileManager.Configuration;
@@ -14,7 +15,8 @@ public static class PathGuard
 {
     /// <summary>
     /// The folder directly below each root that holds deleted items. It is managed
-    /// by the plugin and cannot be addressed by clients.
+    /// by the plugin and cannot be addressed by clients. The name is reserved at every
+    /// depth, because a root may contain another one.
     /// </summary>
     public const string TrashFolderName = ".trash";
 
@@ -85,9 +87,8 @@ public static class PathGuard
     /// the same on every platform, so names stay usable when a volume is shared.
     /// </summary>
     /// <param name="name">The name to validate.</param>
-    /// <param name="atRootLevel">Whether the entry is created directly inside a root.</param>
     /// <exception cref="FileManagerException">The name is not allowed.</exception>
-    public static void ValidateName(string? name, bool atRootLevel = false)
+    public static void ValidateName(string? name)
     {
         if (string.IsNullOrEmpty(name))
         {
@@ -110,22 +111,48 @@ public static class PathGuard
             throw new FileManagerException(FileManagerError.InvalidName, "The name is reserved or ends with a dot or a space.");
         }
 
-        if (atRootLevel)
-        {
-            RejectTrashName(name);
-        }
-    }
-
-    /// <summary>
-    /// Rejects the name of the trash folder for an entry placed directly inside a root.
-    /// </summary>
-    /// <param name="name">The entry name.</param>
-    internal static void RejectTrashName(string name)
-    {
         if (IsTrashName(name))
         {
             throw new FileManagerException(FileManagerError.InvalidName, "The name is reserved for the trash.");
         }
+    }
+
+    /// <summary>
+    /// Refuses a root that is the trash of another root or located in it, where
+    /// deleted items could be changed like any other file.
+    /// </summary>
+    /// <param name="root">The root about to be used.</param>
+    /// <param name="roots">All configured roots.</param>
+    /// <exception cref="FileManagerException">The root is in the trash of another one.</exception>
+    internal static void RequireOutsideTrash(RootFolder root, IEnumerable<RootFolder> roots)
+    {
+        // Almost never the case, so the other roots are usually not even looked at.
+        if (FindRealRoot(root) is not { } path || !HasTrashName(path))
+        {
+            return;
+        }
+
+        foreach (var other in roots)
+        {
+            if (FindRealRoot(other) is { } otherPath
+                && IsWithin(otherPath, path)
+                && path[otherPath.Length..].Split(Separators, StringSplitOptions.RemoveEmptyEntries) is [var first, ..]
+                && IsTrashName(first))
+            {
+                throw new FileManagerException(FileManagerError.RootUnavailable, "The root folder is inside the trash of another root.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Checks whether an entry has the name of the trash folder. Ignores case
+    /// everywhere: Linux also mounts case-insensitive volumes.
+    /// </summary>
+    /// <param name="name">The name as listed by the file system.</param>
+    /// <returns><c>true</c> if the name is reserved.</returns>
+    internal static bool IsTrashName(string name)
+    {
+        return string.Equals(name, TrashFolderName, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -178,28 +205,28 @@ public static class PathGuard
     }
 
     /// <summary>
-    /// Checks whether a path is the trash folder of its root or located below it.
+    /// Checks whether a path is a trash folder or located below one, at any depth below its root.
     /// </summary>
     /// <param name="path">The path to test.</param>
-    /// <returns><c>true</c> if the path belongs to the trash.</returns>
+    /// <returns><c>true</c> if the path belongs to a trash.</returns>
     internal static bool IsInTrash(ResolvedPath path)
     {
-        var first = path.FullPath[path.RealRoot.Length..]
-            .Split(Separators, 2, StringSplitOptions.RemoveEmptyEntries)
-            .FirstOrDefault();
-        if (first is null)
+        var current = path.RealRoot;
+        foreach (var segment in path.FullPath[path.RealRoot.Length..].Split(Separators, StringSplitOptions.RemoveEmptyEntries))
         {
-            return false;
+            current = Path.Combine(current, segment);
+
+            // On Windows, the trash may be addressed by its generated short name.
+            var name = OperatingSystem.IsWindows() && segment.Contains('~', StringComparison.Ordinal)
+                ? Path.GetFileName(HandlePath.OfEntry(current))
+                : segment;
+            if (IsTrashName(name))
+            {
+                return true;
+            }
         }
 
-        first = first.TrimEnd(Separators);
-        if (OperatingSystem.IsWindows() && first.Contains('~', StringComparison.Ordinal))
-        {
-            // The trash may be addressed by its generated short name.
-            first = Path.GetFileName(HandlePath.OfEntry(Path.Combine(path.RealRoot, first)));
-        }
-
-        return IsTrashName(first);
+        return false;
     }
 
     /// <summary>
@@ -234,7 +261,7 @@ public static class PathGuard
     private static ResolvedPath ResolveSegments(RootFolder root, string[] segments, bool followLast)
     {
         // Rejected by name first, so a trash folder replaced by a link is not followed.
-        if (segments.Length > 0 && IsTrashName(segments[0]))
+        if (segments.Any(IsTrashName))
         {
             throw TrashReserved();
         }
@@ -261,10 +288,23 @@ public static class PathGuard
         return IsInTrash(resolved) ? throw TrashReserved() : resolved;
     }
 
-    // Ignores case everywhere: Linux also mounts case-insensitive volumes.
-    private static bool IsTrashName(string name)
+    private static bool HasTrashName(string path)
     {
-        return string.Equals(name, TrashFolderName, StringComparison.OrdinalIgnoreCase);
+        return path.Split(Separators).Any(IsTrashName);
+    }
+
+    // Returns null if the root is not usable, which is reported when it is resolved.
+    private static string? FindRealRoot(RootFolder root)
+    {
+        try
+        {
+            var linksFollowed = 0;
+            return HandlePath.OfEntry(ResolveRoot(root, ref linksFollowed));
+        }
+        catch (FileManagerException)
+        {
+            return null;
+        }
     }
 
     private static FileManagerException TrashReserved()

@@ -77,7 +77,7 @@ public sealed class ArchiveExtractionServiceTests : IDisposable
     [Fact]
     public async Task Extract_AppliesDefaultPermissionsOnly()
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix only.");
+        FileSystemFeatures.RequireUnixModes();
         CreateZip("a/x.zip", archive => Add(archive, "dir/file", "1").ExternalAttributes = unchecked((int)0x8FFF0000));
         var reference = _temp.CreateFile("reference/file");
 

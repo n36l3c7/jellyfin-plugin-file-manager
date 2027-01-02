@@ -8,7 +8,7 @@ namespace Jellyfin.Plugin.FileManager.Services;
 
 /// <summary>
 /// Reads an archive file, limiting how much is read until its index is loaded.
-/// The zip reader keeps the whole index in memory, whatever its size.
+/// The zip reader keeps the whole index in memory, whatever its size. Owns the file.
 /// </summary>
 internal sealed class ArchiveIndexStream(Stream inner, long maxIndexBytes) : Stream
 {
@@ -72,6 +72,24 @@ internal sealed class ArchiveIndexStream(Stream inner, long maxIndexBytes) : Str
 
     /// <inheritdoc />
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    /// <inheritdoc />
+    public override async ValueTask DisposeAsync()
+    {
+        await inner.DisposeAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            inner.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
 
     private int Count(int read)
     {

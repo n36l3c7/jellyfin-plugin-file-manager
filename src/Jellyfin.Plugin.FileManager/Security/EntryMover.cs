@@ -26,6 +26,15 @@ internal enum MoveOutcome
 /// </summary>
 internal static class EntryMover
 {
+    private const int NotPermitted = 1;
+    private const int Exists = 17;
+    private const int CrossDevice = 18;
+    private const int InvalidArgument = 22;
+    private const int TooManyLinks = 31;
+    private const int NotImplemented = 38;
+    private const int NotEmpty = 39;
+    private const int NotSupported = 95;
+
     private const int CurrentDirectory = -100;
     private const uint NoReplace = 1;
     private const uint ReplaceExisting = 1;
@@ -43,13 +52,49 @@ internal static class EntryMover
             return MoveOnWindows(source, target, 0);
         }
 
-        if (OperatingSystem.IsLinux() && TryMoveExclusively(source, target) is { } outcome)
+        return Move(source, target, UnixCalls.System);
+    }
+
+    /// <summary>
+    /// Renames an entry on Unix without following it and without replacing the
+    /// target. What a file system does not support only shows when it is tried,
+    /// so each call is replaced by the next best one when it fails that way.
+    /// </summary>
+    /// <param name="source">The absolute path of the entry.</param>
+    /// <param name="target">The absolute new path.</param>
+    /// <param name="calls">The system calls. Tests replace them to simulate other file systems.</param>
+    /// <returns>The outcome.</returns>
+    internal static MoveOutcome Move(string source, string target, UnixCalls calls)
+    {
+        if (OperatingSystem.IsLinux())
         {
-            return outcome;
+            // NFS, among others, has no exclusive rename.
+            var error = calls.RenameExclusively(source, target);
+            if (error is not (InvalidArgument or NotImplemented or NotSupported))
+            {
+                return ToOutcome(error);
+            }
+
+            // A second name for the same file is exclusive as well. The entry is never
+            // missing: for a moment it has both names.
+            error = calls.Link(source, target);
+            if (error == 0)
+            {
+                return FinishLink(source, target, calls);
+            }
+
+            // Folders and file systems without hard links report that it is not permitted.
+            // Union file systems cannot link across their branches but may still rename.
+            if (error is not (NotPermitted or InvalidArgument or NotImplemented or NotSupported or TooManyLinks or CrossDevice))
+            {
+                return ToOutcome(error);
+            }
         }
 
-        // Without support for an exclusive rename, the target is checked right before.
-        return EntryExists(target) ? MoveOutcome.TargetExists : Rename(source, target);
+        // The target is checked right before. If another program creates it in between,
+        // it is replaced if it is a file or an empty folder. The system refuses to
+        // replace a folder that is not empty.
+        return EntryExists(target) ? MoveOutcome.TargetExists : ToOutcome(calls.Rename(source, target));
     }
 
     /// <summary>
@@ -61,7 +106,7 @@ internal static class EntryMover
     /// <returns>The outcome.</returns>
     internal static MoveOutcome ChangeCase(string source, string target)
     {
-        return OperatingSystem.IsWindows() ? MoveOnWindows(source, target, 0) : Rename(source, target);
+        return OperatingSystem.IsWindows() ? MoveOnWindows(source, target, 0) : ToOutcome(UnixCalls.System.Rename(source, target));
     }
 
     /// <summary>
@@ -73,7 +118,7 @@ internal static class EntryMover
     /// <returns>The outcome.</returns>
     internal static MoveOutcome Replace(string source, string target)
     {
-        return OperatingSystem.IsWindows() ? MoveOnWindows(source, target, ReplaceExisting) : Rename(source, target);
+        return OperatingSystem.IsWindows() ? MoveOnWindows(source, target, ReplaceExisting) : ToOutcome(UnixCalls.System.Rename(source, target));
     }
 
     private static MoveOutcome MoveOnWindows(string source, string target, uint flags)
@@ -88,46 +133,28 @@ internal static class EntryMover
         {
             17 => MoveOutcome.DifferentFileSystem,
             80 or 183 => MoveOutcome.TargetExists,
-            2 or 3 => throw new FileNotFoundException(Marshal.GetPInvokeErrorMessage(error)),
-            5 => throw new UnauthorizedAccessException(Marshal.GetPInvokeErrorMessage(error)),
-            _ => throw new IOException(Marshal.GetPInvokeErrorMessage(error)),
+            _ => throw FileSystemErrors.FromWindowsError(error),
         };
     }
 
-    // Returns null when the C library, the kernel or the file system has no exclusive rename.
-    private static MoveOutcome? TryMoveExclusively(string source, string target)
+    private static MoveOutcome FinishLink(string source, string target, UnixCalls calls)
     {
-        const int InvalidArgument = 22;
-        const int NotImplemented = 38;
-        const int NotSupported = 95;
-
-        try
+        var error = calls.Unlink(source);
+        if (error != 0)
         {
-            if (NativeMethods.RenameAt2(CurrentDirectory, source, CurrentDirectory, target, NoReplace) == 0)
-            {
-                return MoveOutcome.Moved;
-            }
-        }
-        catch (EntryPointNotFoundException)
-        {
-            return null;
+            // The entry cannot leave its folder, so it must not appear in the other one either.
+            _ = calls.Unlink(target);
         }
 
-        var error = Marshal.GetLastPInvokeError();
-        return error is InvalidArgument or NotImplemented or NotSupported ? null : FromUnixError(error);
+        return ToOutcome(error);
     }
 
-    private static MoveOutcome Rename(string source, string target)
+    private static MoveOutcome ToOutcome(int error) => error switch
     {
-        return NativeMethods.Rename(source, target) == 0
-            ? MoveOutcome.Moved
-            : FromUnixError(Marshal.GetLastPInvokeError());
-    }
-
-    private static MoveOutcome FromUnixError(int error) => error switch
-    {
-        18 => MoveOutcome.DifferentFileSystem,
-        17 => MoveOutcome.TargetExists,
+        0 => MoveOutcome.Moved,
+        CrossDevice => MoveOutcome.DifferentFileSystem,
+        Exists => MoveOutcome.TargetExists,
+        NotEmpty when OperatingSystem.IsLinux() => MoveOutcome.TargetExists,
         _ => throw FileSystemErrors.FromUnixError(error),
     };
 
@@ -141,6 +168,55 @@ internal static class EntryMover
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// The system calls behind a move. Each returns zero or an error number.
+    /// </summary>
+    internal sealed class UnixCalls
+    {
+        /// <summary>
+        /// Gets the calls of the operating system.
+        /// </summary>
+        internal static UnixCalls System { get; } = new();
+
+        /// <summary>
+        /// Gets the rename that fails if the target exists. Linux only.
+        /// </summary>
+        internal Func<string, string, int> RenameExclusively { get; init; } = CallRenameExclusively;
+
+        /// <summary>
+        /// Gets the call that gives a file a second name, failing if the target exists.
+        /// </summary>
+        internal Func<string, string, int> Link { get; init; } = (source, target) => ErrorOf(NativeMethods.Link(source, target));
+
+        /// <summary>
+        /// Gets the call that removes a name of a file.
+        /// </summary>
+        internal Func<string, int> Unlink { get; init; } = path => ErrorOf(NativeMethods.Unlink(path));
+
+        /// <summary>
+        /// Gets the rename that replaces the target.
+        /// </summary>
+        internal Func<string, string, int> Rename { get; init; } = (source, target) => ErrorOf(NativeMethods.Rename(source, target));
+
+        private static int CallRenameExclusively(string source, string target)
+        {
+            try
+            {
+                return ErrorOf(NativeMethods.RenameAt2(CurrentDirectory, source, CurrentDirectory, target, NoReplace));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // Missing in older C libraries.
+                return NotImplemented;
+            }
+        }
+
+        private static int ErrorOf(int result)
+        {
+            return result == 0 ? 0 : Marshal.GetLastPInvokeError();
         }
     }
 }

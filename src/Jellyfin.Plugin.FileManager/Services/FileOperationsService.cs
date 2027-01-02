@@ -50,6 +50,11 @@ public sealed class FileOperationsService
     internal Action<ResolvedPath>? ContentsCopied { get; init; }
 
     /// <summary>
+    /// Gets a callback invoked after a copy got its final name, before a move deletes the originals. Tests use it to interfere.
+    /// </summary>
+    internal Action<ResolvedPath>? Published { get; init; }
+
+    /// <summary>
     /// Creates a folder.
     /// </summary>
     /// <param name="rootId">The root identifier.</param>
@@ -64,10 +69,9 @@ public sealed class FileOperationsService
             var root = _rootProvider.FindRoot(rootId);
             var parent = PathGuard.Resolve(root, parentPath);
             EntryOperations.RequireDirectory(parent);
-            PathGuard.ValidateName(name, PathGuard.IsRoot(parent));
+            PathGuard.ValidateName(name);
 
             var folder = parent.Child(name);
-            EntryOperations.RequireFree(folder, keepBoth: false);
             EntryOperations.CreateDirectory(folder);
             return EntryFactory.CreateResult(root, parent, name, new KnownEntry(true, false, null, DateTime.UtcNow));
         });
@@ -88,7 +92,7 @@ public sealed class FileOperationsService
             var root = _rootProvider.FindRoot(rootId);
             var source = PathGuard.ResolveEntry(root, path);
             var parent = source.Parent();
-            PathGuard.ValidateName(newName, PathGuard.IsRoot(parent));
+            PathGuard.ValidateName(newName);
             var known = KnownEntry.Of(source);
 
             if (IsCaseChange(source, parent, newName))
@@ -140,7 +144,6 @@ public sealed class FileOperationsService
 
             var copy = new TreeCopy { IsMove = true, Progress = progress };
             finalName = await CopyIntoAsync(source, known, folder, name, keepBoth, copy, cancellationToken).ConfigureAwait(false);
-            DeleteCopied(copy);
             return new TransferResult(EntryFactory.CreateResult(destinationRoot, folder, finalName, known), 0);
         });
     }
@@ -229,7 +232,7 @@ public sealed class FileOperationsService
             var root = _rootProvider.FindRoot(rootId);
             var folder = PathGuard.Resolve(root, folderPath);
             EntryOperations.RequireDirectory(folder);
-            PathGuard.ValidateName(name, PathGuard.IsRoot(folder));
+            PathGuard.ValidateName(name);
 
             var limit = _settings.MaxUploadSizeBytes;
             if (limit > 0 && declaredLength > limit)
@@ -244,7 +247,11 @@ public sealed class FileOperationsService
                 isDirectory: false,
                 keepBoth,
                 TemporaryNamer,
-                async staging => size = await ReceiveAsync(content, staging, limit, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
+                async staging =>
+                {
+                    size = await ReceiveAsync(content, staging, limit, cancellationToken).ConfigureAwait(false);
+                    staging.FileWritten(staging.Path, size);
+                }).ConfigureAwait(false);
             return EntryFactory.CreateResult(root, folder, finalName, new KnownEntry(false, false, size, DateTime.UtcNow));
         });
     }
@@ -298,32 +305,37 @@ public sealed class FileOperationsService
 
     private static Fingerprint ReadFingerprint(FileStream file)
     {
-        return new Fingerprint(RandomAccess.GetLength(file.SafeFileHandle), File.GetLastWriteTimeUtc(file.SafeFileHandle));
+        return new Fingerprint(RandomAccess.GetLength(file.SafeFileHandle), FileTimes.ModifiedOf(file.SafeFileHandle));
     }
 
     // Deletes exactly what was copied. Files that changed since, and anything
-    // that appeared during the copy, are left in place instead of being lost.
-    private static void DeleteCopied(TreeCopy copy)
+    // that appeared during the copy, are left in place instead of being lost. So
+    // is everything whose copy is gone by now.
+    private static void DeleteCopied(TreeCopy copy, ResolvedPath final)
     {
         Exception? failure = null;
         var complete = true;
         string? verifiedFolder = null;
-        foreach (var (entry, fingerprint) in copy.Visited)
+        foreach (var (entry, fingerprint, below) in copy.Visited)
         {
             try
             {
+                var published = final with { FullPath = final.FullPath + below };
                 var folder = Path.GetDirectoryName(entry.FullPath);
                 if (!string.Equals(folder, verifiedFolder, StringComparison.Ordinal))
                 {
                     verifiedFolder = null;
                     PathGuard.VerifyParentUnchanged(entry);
+                    PathGuard.VerifyParentUnchanged(published);
                     verifiedFolder = folder;
                 }
 
                 var attributes = EntryOperations.RequireAttributes(entry);
-                if (IsUnchanged(entry, attributes, fingerprint))
+                if (IsUnchanged(entry, attributes, fingerprint)
+                    && EntryOperations.Holds(published.FullPath, fingerprint == Fingerprint.Folder ? null : fingerprint!.Length))
                 {
-                    EntryOperations.DeleteInVerifiedFolder(entry, attributes);
+                    // Once something was kept, its folders are not expected to be empty.
+                    EntryOperations.DeleteInVerifiedFolder(entry, attributes, emptied: complete);
                 }
                 else
                 {
@@ -360,7 +372,7 @@ public sealed class FileOperationsService
         }
 
         var info = new FileInfo(entry.FullPath);
-        return fingerprint == new Fingerprint(info.Length, info.LastWriteTimeUtc);
+        return fingerprint == new Fingerprint(info.Length, FileTimes.ModifiedOf(info));
     }
 
     private async Task CopyTreeAsync(
@@ -400,6 +412,19 @@ public sealed class FileOperationsService
 
             foreach (var name in names)
             {
+                // The trash of another root inside this folder.
+                if (PathGuard.IsTrashName(name))
+                {
+                    if (copy.IsMove)
+                    {
+                        throw new FileManagerException(
+                            FileManagerError.InvalidPath,
+                            "This folder contains the trash of another root and cannot be moved to another file system. Copy it instead.");
+                    }
+
+                    continue;
+                }
+
                 await CopyTreeAsync(source.Child(name), target.Child(name), depth + 1, staging, copy, cancellationToken).ConfigureAwait(false);
             }
 
@@ -408,13 +433,14 @@ public sealed class FileOperationsService
                 copy.Folders.Add((target, File.GetUnixFileMode(source.FullPath)));
             }
 
-            copy.Visited.Add((source, Fingerprint.Folder));
+            copy.Visited.Add((source, Fingerprint.Folder, Below(target, staging)));
             copy.Progress?.FinishItem();
         }
         else
         {
             copy.Progress?.StartFile(Path.GetFileName(source.FullPath));
-            copy.Visited.Add((source, await CopyFileAsync(source, target, staging, copy.Progress, cancellationToken).ConfigureAwait(false)));
+            var fingerprint = await CopyFileAsync(source, target, staging, copy.Progress, cancellationToken).ConfigureAwait(false);
+            copy.Visited.Add((source, fingerprint, Below(target, staging)));
             copy.Progress?.FinishItem();
         }
     }
@@ -431,10 +457,11 @@ public sealed class FileOperationsService
         await using (input.ConfigureAwait(false))
         {
             var before = ReadFingerprint(input);
+            long size;
             var output = staging.CreateFile(target);
             await using (output.ConfigureAwait(false))
             {
-                await CopyContentsAsync(input, output, progress, cancellationToken).ConfigureAwait(false);
+                size = await CopyContentsAsync(input, output, progress, cancellationToken).ConfigureAwait(false);
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
                 ContentsCopied?.Invoke(source);
 
@@ -445,21 +472,32 @@ public sealed class FileOperationsService
                 output.Flush(flushToDisk: true);
             }
 
-            return ReadFingerprint(input) == before ? before : null;
+            staging.FileWritten(target, size);
+            return size == before.Length && ReadFingerprint(input) == before ? before : null;
         }
     }
 
-    private static async Task CopyContentsAsync(Stream input, Stream output, OperationProgress? progress, CancellationToken cancellationToken)
+    private static string Below(ResolvedPath target, StagedEntry staging)
+    {
+        return target.FullPath[staging.Path.FullPath.Length..];
+    }
+
+    // Returns the number of bytes copied.
+    private static async Task<long> CopyContentsAsync(Stream input, Stream output, OperationProgress? progress, CancellationToken cancellationToken)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
         try
         {
+            long total = 0;
             int read;
             while ((read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
             {
                 await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                total += read;
                 progress?.AddBytes(read);
             }
+
+            return total;
         }
         finally
         {
@@ -477,10 +515,6 @@ public sealed class FileOperationsService
         var known = KnownEntry.Of(source);
         var folder = PathGuard.Resolve(_rootProvider.FindRoot(destinationRootId), destinationPath);
         EntryOperations.RequireDirectory(folder);
-        if (PathGuard.IsRoot(folder))
-        {
-            PathGuard.RejectTrashName(Path.GetFileName(source.FullPath));
-        }
 
         if (known.IsDirectory
             && PathGuard.IsWithin(HandlePath.OfEntry(source.FullPath), HandlePath.OfEntry(folder.FullPath)))
@@ -491,6 +525,7 @@ public sealed class FileOperationsService
         return (source, known, folder);
     }
 
+    // For a move, also deletes the originals.
     private async Task<string> CopyIntoAsync(
         ResolvedPath source,
         KnownEntry known,
@@ -525,7 +560,22 @@ public sealed class FileOperationsService
                 // The last moment to cancel: nothing is undone once the copy has its name.
                 cancellationToken.ThrowIfCancellationRequested();
             }).ConfigureAwait(false);
-        StagedEntry.ApplyFolderPermissions(copy.Folders, stagingPath, folder.Child(finalName));
+
+        var final = folder.Child(finalName);
+        Published?.Invoke(final);
+        try
+        {
+            if (copy.IsMove)
+            {
+                DeleteCopied(copy, final);
+            }
+        }
+        finally
+        {
+            // After looking at the copies, which the permissions may forbid.
+            StagedEntry.ApplyFolderPermissions(copy.Folders, stagingPath, final);
+        }
+
         return finalName;
     }
 
@@ -556,7 +606,8 @@ public sealed class FileOperationsService
 
         // The entries that were copied, children before the folder that contains
         // them. No fingerprint means the file changed meanwhile.
-        public List<(ResolvedPath Entry, Fingerprint? Fingerprint)> Visited { get; } = [];
+        // The last part is the path of the copy below the top of the copied tree.
+        public List<(ResolvedPath Entry, Fingerprint? Fingerprint, string Below)> Visited { get; } = [];
 
         // The created folders with the permissions they should get, in the same order.
         public List<(ResolvedPath Folder, UnixFileMode Permissions)> Folders { get; } = [];
