@@ -257,6 +257,158 @@ public sealed class ArchiveDownloadServiceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("x", new[] { "x/a.txt", "x/b.txt" }, new[] { "a.txt", "b.txt" })]
+    [InlineData("x", new[] { "x/a.txt", "x/d" }, new[] { "a.txt", "d/", "d/c.txt" })]
+    [InlineData("x", new[] { "x/a.txt" }, new[] { "a.txt" })]
+    [InlineData("x", new[] { "x/d" }, new[] { "d/", "d/c.txt" })]
+    [InlineData("Media", new[] { "x/d/c.txt", "y/a.txt" }, new[] { "x/d/c.txt", "y/a.txt" })]
+    [InlineData("x", new[] { "x/d/c.txt", "x/a.txt" }, new[] { "a.txt", "d/c.txt" })]
+    [InlineData("Media", new[] { "x/d/c.txt", "x", "x/a.txt", "x/", "x/d" }, new[] { "x/", "x/a.txt", "x/b.txt", "x/d/", "x/d/c.txt" })]
+    public async Task Selection_IsLaidOutBelowTheCommonFolder(string name, string[] paths, string[] expected)
+    {
+        _temp.CreateFile("a/x/a.txt");
+        _temp.CreateFile("a/x/b.txt");
+        _temp.CreateFile("a/x/d/c.txt");
+        _temp.CreateFile("a/y/a.txt");
+
+        var selection = _service.ResolveSelection("a", paths);
+        var (archive, skipped) = await WriteSelectionAsync(selection);
+        using (archive)
+        {
+            Assert.Equal((name, 0), (selection.Name, skipped));
+            Assert.Equal(expected, Names(archive));
+        }
+    }
+
+    [Fact]
+    public async Task Selection_LeavesOutTheTrashAndLinksInsideFolders()
+    {
+        _temp.CreateFile("outside/secret");
+        _temp.CreateFile("a/x/d/file");
+        _temp.CreateFile("a/x/d/.trash/secret");
+        Links.File(_temp.Combine("a", "x", "d", "link"), _temp.Combine("outside", "secret"));
+
+        var (archive, skipped) = await WriteSelectionAsync(_service.ResolveSelection("a", ["x/d"]));
+        using (archive)
+        {
+            Assert.Equal(1, skipped);
+            Assert.Equal(["d/", "d/file"], Names(archive));
+        }
+    }
+
+    [Theory]
+    [InlineData("gone", FileManagerError.NotFound)]
+    [InlineData("x/gone", FileManagerError.NotFound)]
+    [InlineData("", FileManagerError.InvalidPath)]
+    [InlineData("/", FileManagerError.InvalidPath)]
+    [InlineData(null, FileManagerError.InvalidPath)]
+    [InlineData(".trash/x", FileManagerError.InvalidPath)]
+    [InlineData("../outside", FileManagerError.InvalidPath)]
+    public void ResolveSelection_RejectsAnyBadPath(string? path, FileManagerError expected)
+    {
+        _temp.CreateFile("a/x/file");
+        _temp.CreateFile("a/.trash/x");
+
+        Assert.Equal(expected, Assert.Throws<FileManagerException>(() => _service.ResolveSelection("a", ["x", path!])).Error);
+    }
+
+    [Fact]
+    public void ResolveSelection_RejectsPathsThroughALinkThatLeavesTheRoot()
+    {
+        _temp.CreateFile("outside/secret");
+        _temp.CreateFile("a/file");
+        Links.Directory(_temp.Combine("a", "link"), _temp.Combine("outside"));
+
+        var exception = Assert.Throws<FileManagerException>(() => _service.ResolveSelection("a", ["file", "link/secret"]));
+
+        Assert.Equal(FileManagerError.OutsideRoot, exception.Error);
+    }
+
+    [Theory]
+    [InlineData(0, FileManagerError.InvalidPath)]
+    [InlineData(1001, FileManagerError.TooLarge)]
+    public void ResolveSelection_RejectsTheNumberOfPaths(int count, FileManagerError expected)
+    {
+        _temp.CreateFile("a/file");
+
+        var paths = Enumerable.Repeat("file", count).ToArray();
+
+        Assert.Equal(expected, Assert.Throws<FileManagerException>(() => _service.ResolveSelection("a", paths)).Error);
+    }
+
+    [Fact]
+    public void ResolveSelection_AcceptsAThousandPaths()
+    {
+        _temp.CreateFile("a/file");
+
+        Assert.Single(_service.ResolveSelection("a", Enumerable.Repeat("file", 1000).ToArray()).Items);
+    }
+
+    [Fact]
+    public async Task ResolveSelection_CanLeaveOutWhatIsGone()
+    {
+        _temp.CreateFile("a/x/a.txt");
+
+        var selection = _service.ResolveSelection("a", ["x/a.txt", "y/gone"], skipMissing: true);
+        var (archive, _) = await WriteSelectionAsync(selection);
+        using (archive)
+        {
+            // Named and laid out as if nothing was gone.
+            Assert.Equal("Media", selection.Name);
+            Assert.Equal(["x/a.txt"], Names(archive));
+        }
+
+        var exception = Assert.Throws<FileManagerException>(() => _service.ResolveSelection("a", ["gone"], skipMissing: true));
+        Assert.Equal(FileManagerError.NotFound, exception.Error);
+    }
+
+    [Fact]
+    public async Task Selection_ItemGoneWhileWriting_IsLeftOut()
+    {
+        var gone = _temp.CreateFile("a/1");
+        _temp.CreateFile("a/2");
+        var selection = _service.ResolveSelection("a", ["1", "2"]);
+        File.Delete(gone);
+
+        var (archive, skipped) = await WriteSelectionAsync(selection);
+        using (archive)
+        {
+            Assert.Equal(1, skipped);
+            Assert.Equal(["2"], Names(archive));
+        }
+    }
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(2, false)]
+    public async Task Selection_SharesTheItemLimit(int items, bool accepted)
+    {
+        _temp.CreateFile("a/1");
+        _temp.CreateFile("a/2");
+        _temp.CreateFile("a/3");
+        var service = new ArchiveDownloadService(_provider, NullLogger<ArchiveDownloadService>.Instance) { ItemLimit = items };
+        using var output = new AsyncOnlyStream();
+        var writing = service.WriteAsync(service.ResolveSelection("a", ["1", "2", "3"]), output, TestContext.Current.CancellationToken);
+
+        if (accepted)
+        {
+            await writing;
+        }
+        else
+        {
+            Assert.Equal(FileManagerError.TooLarge, (await Assert.ThrowsAsync<FileManagerException>(() => writing)).Error);
+            Assert.Empty(output.ToArray());
+        }
+    }
+
+    private async Task<(ZipArchive Archive, int Skipped)> WriteSelectionAsync(ArchiveSelection selection)
+    {
+        using var output = new AsyncOnlyStream();
+        var skipped = await _service.WriteAsync(selection, output, TestContext.Current.CancellationToken);
+        return (new ZipArchive(new MemoryStream(output.ToArray())), skipped);
+    }
+
     private async Task AssertNothingWrittenAsync(string path, FileManagerError expected)
     {
         using var output = new AsyncOnlyStream();

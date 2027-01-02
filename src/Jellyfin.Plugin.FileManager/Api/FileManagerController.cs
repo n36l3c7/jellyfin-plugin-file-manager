@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
 using System.Net.Mime;
 using System.Threading;
 using System.Threading.Tasks;
@@ -298,23 +299,35 @@ public class FileManagerController : ControllerBase
     }
 
     /// <summary>
-    /// Issues a short-lived ticket to download a file or folder as a zip archive with a plain link.
+    /// Issues a short-lived ticket to download files and folders as a zip archive with a plain link.
     /// </summary>
-    /// <param name="request">The file or folder to download.</param>
+    /// <param name="request">The file or folder, or several of them, to download.</param>
     /// <returns>The ticket.</returns>
     [HttpPost("ArchiveTickets")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     public ActionResult<DownloadTicket> CreateArchiveTicket([FromBody, Required] ArchiveRequest request)
     {
+        if (request.Paths is not null)
+        {
+            if (request.Path is not null)
+            {
+                throw new FileManagerException(FileManagerError.InvalidPath, "Path and Paths cannot be used together.");
+            }
+
+            var selection = _archives.ResolveSelection(request.RootId, request.Paths);
+            return Ok(_tickets.IssueArchive(selection.RootId, selection.Items.Select(item => item.Source.RelativePath).ToArray()));
+        }
+
         var (source, _) = _archives.Resolve(request.RootId, request.Path);
         return Ok(_tickets.IssueArchive(source.RootId, source.RelativePath));
     }
 
     /// <summary>
-    /// Downloads the file or folder a ticket was issued for as a zip archive, which
+    /// Downloads what a ticket was issued for as a zip archive, which
     /// is created while it is sent.
     /// </summary>
     /// <param name="ticket">The ticket token.</param>
@@ -328,8 +341,19 @@ public class FileManagerController : ControllerBase
     {
         using var lease = _tickets.RedeemArchive(ticket);
 
-        // Resolved again, because the root or the folder may have changed since the ticket was issued.
-        var (source, name) = _archives.Resolve(lease.RootId, lease.RelativePath);
+        // Resolved again, because the root or the items may have changed since the ticket was issued.
+        ResolvedPath? source = null;
+        ArchiveSelection? selection = null;
+        string name;
+        if (lease.Paths is null)
+        {
+            (source, name) = _archives.Resolve(lease.RootId, lease.RelativePath);
+        }
+        else
+        {
+            selection = _archives.ResolveSelection(lease.RootId, lease.Paths, skipMissing: true);
+            name = selection.Name;
+        }
 
         // The URL is a credential: no cache may keep the response past the ticket lifetime.
         Response.Headers.CacheControl = "no-store, private";
@@ -341,7 +365,10 @@ public class FileManagerController : ControllerBase
 
         try
         {
-            await _archives.WriteAsync(source, name, Response.Body, HttpContext.RequestAborted).ConfigureAwait(false);
+            var writing = selection is null
+                ? _archives.WriteAsync(source!, name, Response.Body, HttpContext.RequestAborted)
+                : _archives.WriteAsync(selection, Response.Body, HttpContext.RequestAborted);
+            await writing.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
         {

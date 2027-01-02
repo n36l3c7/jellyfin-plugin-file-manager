@@ -9,7 +9,7 @@
 A Jellyfin plugin that adds a file browser for administrators to the Dashboard.
 
 [![CI](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml)
-![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-blue)
+![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-blue)
 ![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 Documentation site: <https://n36l3c7.github.io/jellyfin-plugin-file-manager/>
@@ -28,7 +28,7 @@ File Manager adds a **File Manager** page to the administrator Dashboard side me
 - choose between three tile sizes in the grid view,
 - see hints and the next actions in empty folders, searches and trash, and placeholders while loading,
 - open the actions of a file or folder with a right-click or long-press,
-- select several items and move, copy or delete them together,
+- select several items and move, copy, delete or download them together,
 - drag and drop to move or copy items and to upload files, also onto a folder,
 - use keyboard shortcuts to select, rename, delete and move between items,
 - download files,
@@ -39,7 +39,7 @@ File Manager adds a **File Manager** page to the administrator Dashboard side me
 - follow and cancel long copy, move and extract operations,
 - use the pages in English or Italian, with a [translation system open to more languages](https://n36l3c7.github.io/jellyfin-plugin-file-manager/translating.html),
 - search for items by name below the current folder,
-- download a folder as a zip archive, and extract `.zip` files into a new folder,
+- download a folder or a selection as one zip archive, and extract `.zip` files into a new folder,
 - scan libraries manually, or automatically after changes,
 - delete items to a per-root trash, then restore them, delete them permanently or empty the trash.
 
@@ -74,13 +74,13 @@ Versions before 0.5.0 are not in the repository and can only be built from sourc
 
 Use this method if you do not want to use the plugin repository. Download `file-manager_<version>.zip` from the [GitHub releases page](https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases), then:
 
-1. Extract `Jellyfin.Plugin.FileManager.dll` from the zip and copy it into the plugin folder of your Jellyfin configuration directory. For version 1.0.0 the folder is:
+1. Extract `Jellyfin.Plugin.FileManager.dll` from the zip and copy it into the plugin folder of your Jellyfin configuration directory. For version 1.1.0 the folder is:
 
    ```text
-   <jellyfin config dir>/plugins/FileManager_1.0.0.0/
+   <jellyfin config dir>/plugins/FileManager_1.1.0.0/
    ```
 
-   With Docker, the plugin folder is `/config/plugins/FileManager_1.0.0.0/` inside the container.
+   With Docker, the plugin folder is `/config/plugins/FileManager_1.1.0.0/` inside the container.
 
 2. Restart Jellyfin.
 3. Open **Dashboard → Plugins → File Manager** and add one or more root folders.
@@ -90,7 +90,7 @@ Building from source is described in the [Development](#development) section.
 
 ### Upgrading
 
-Plugin repository installations are updated from the catalog, as described above. For a manual installation from version 0.9.0 or earlier, copy the 1.0.0 DLL into `plugins/FileManager_1.0.0.0/` and restart Jellyfin. Root folders are kept in the plugin configuration file. The new settings take their default values.
+Plugin repository installations are updated from the catalog, as described above. For a manual installation from an earlier version, copy the 1.1.0 DLL into `plugins/FileManager_1.1.0.0/` and restart Jellyfin. Root folders are kept in the plugin configuration file. The new settings take their default values.
 
 ## Quickstart
 
@@ -100,8 +100,8 @@ The commands below build the plugin and install it into a Jellyfin instance runn
 git clone https://github.com/n36l3c7/jellyfin-plugin-file-manager.git
 cd jellyfin-plugin-file-manager
 dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish
-docker exec jellyfin mkdir -p /config/plugins/FileManager_1.0.0.0
-docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_1.0.0.0/
+docker exec jellyfin mkdir -p /config/plugins/FileManager_1.1.0.0
+docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_1.1.0.0/
 docker restart jellyfin
 ```
 
@@ -213,8 +213,8 @@ The plugin exposes a JSON API under `/FileManager`. Property names use PascalCas
 | GET    | `/FileManager/Text?rootId=&path=`             | Read a text file for the editor       |
 | PUT    | `/FileManager/Text`                           | Save a text file                      |
 | GET    | `/FileManager/Search?rootId=&path=&query=&limit=` | Search items by name below a folder |
-| POST   | `/FileManager/ArchiveTickets`                 | Create a ticket to download a folder as zip |
-| GET    | `/FileManager/Archives/{ticket}`              | Download a folder as zip (the ticket is the credential) |
+| POST   | `/FileManager/ArchiveTickets`                 | Create a ticket to download a folder, a file or a selection as zip |
+| GET    | `/FileManager/Archives/{ticket}`              | Download that zip (the ticket is the credential) |
 | POST   | `/FileManager/Archives/Extract`               | Extract a `.zip` file into a new folder |
 | POST   | `/FileManager/LibraryScan`                    | Scan all libraries                    |
 | GET    | `/FileManager/Operations/{id}`                | Progress of a long copy, move or extraction |

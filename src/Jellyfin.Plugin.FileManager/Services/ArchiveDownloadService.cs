@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -11,7 +12,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.FileManager.Services;
 
 /// <summary>
-/// Writes a file or folder as a zip archive straight to a stream, without a
+/// Writes files and folders as a zip archive straight to a stream, without a
 /// temporary file. Symbolic links, special files and unreadable entries are left out.
 /// </summary>
 public sealed partial class ArchiveDownloadService
@@ -19,6 +20,7 @@ public sealed partial class ArchiveDownloadService
     private const int CopyBufferSize = 128 * 1024;
     private const int MaxItems = 200_000;
     private const int MaxNameCharacters = 16_000_000;
+    private const int MaxSelectedPaths = 1000;
     private const string FallbackName = "archive";
 
     // What the archive format can express.
@@ -74,6 +76,76 @@ public sealed partial class ArchiveDownloadService
     }
 
     /// <summary>
+    /// Validates several paths to put in one archive. Duplicates and items inside
+    /// a selected folder are dropped. Names in the archive are relative to the
+    /// deepest folder that contains all the paths.
+    /// </summary>
+    /// <param name="rootId">The root identifier.</param>
+    /// <param name="paths">The paths relative to the root. None may be the root itself.</param>
+    /// <param name="skipMissing">Whether to leave out items that no longer exist, unless none is left.</param>
+    /// <returns>The items and the name of the archive.</returns>
+    /// <exception cref="FileManagerException">There are no paths or too many, or one of them is not allowed or does not exist.</exception>
+    public ArchiveSelection ResolveSelection(string rootId, IReadOnlyList<string> paths, bool skipMissing = false)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            throw new FileManagerException(FileManagerError.InvalidPath, "No items were given.");
+        }
+
+        if (paths.Count > MaxSelectedPaths)
+        {
+            throw new FileManagerException(FileManagerError.TooLarge, "Too many items were selected for one archive.");
+        }
+
+        return FileSystemErrors.Run(() =>
+        {
+            var root = _rootProvider.FindRoot(rootId);
+            var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            var found = new List<ResolvedPath>(paths.Count);
+            FileManagerException? missing = null;
+
+            // The folders above the requested items, as far as all of them share them.
+            string[]? common = null;
+            foreach (var path in paths)
+            {
+                var source = PathGuard.Resolve(root, path);
+                if (source.RelativePath.Length == 0)
+                {
+                    throw new FileManagerException(FileManagerError.InvalidPath, "The root folder cannot be part of a selection.");
+                }
+
+                var folders = source.RelativePath.Split('/')[..^1];
+                common = common is null ? folders : common.Zip(folders).TakeWhile(pair => comparer.Equals(pair.First, pair.Second)).Select(pair => pair.First).ToArray();
+                try
+                {
+                    EntryOperations.RequireAttributes(source);
+                    found.Add(source);
+                }
+                catch (FileManagerException ex) when (skipMissing && ex.Error == FileManagerError.NotFound)
+                {
+                    missing = ex;
+                }
+            }
+
+            if (found.Count == 0)
+            {
+                throw missing!;
+            }
+
+            var prefixLength = common!.Sum(folder => folder.Length + 1);
+            var selected = found.Select(source => source.RelativePath).ToHashSet(comparer);
+            var items = found
+                .DistinctBy(source => source.RelativePath, comparer)
+                .Where(source => !IsInside(source.RelativePath, selected))
+                .Select(source => (source, ToEntryName(source.RelativePath[prefixLength..])))
+                .ToArray();
+            var name = common!.Length == 0 ? ToFileName(root.Name) : ToEntryName(common[^1]);
+            return new ArchiveSelection(root.Id, name, items);
+        });
+    }
+
+    /// <summary>
     /// Writes the archive. Nothing is written if the file or folder itself cannot
     /// be read. After any other failure the archive is left without its index, so
     /// that it cannot be mistaken for a complete one.
@@ -84,10 +156,37 @@ public sealed partial class ArchiveDownloadService
     /// <param name="cancellationToken">Stops writing.</param>
     /// <returns>The number of entries that were left out.</returns>
     /// <exception cref="FileManagerException">A file or folder cannot be read, or there are too many.</exception>
-    public async Task<int> WriteAsync(ResolvedPath source, string name, Stream output, CancellationToken cancellationToken)
+    public Task<int> WriteAsync(ResolvedPath source, string name, Stream output, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
 
+        return WriteAsync([(source, name)], 0, output, cancellationToken);
+    }
+
+    /// <summary>
+    /// Writes the archive of several items. An item that cannot be read is left
+    /// out, like the contents of a folder. After any other failure the archive is
+    /// left without its index.
+    /// </summary>
+    /// <param name="selection">The validated items.</param>
+    /// <param name="output">The stream to write to. Only asynchronous operations are used.</param>
+    /// <param name="cancellationToken">Stops writing.</param>
+    /// <returns>The number of entries that were left out.</returns>
+    /// <exception cref="FileManagerException">There are too many files and folders.</exception>
+    public Task<int> WriteAsync(ArchiveSelection selection, Stream output, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+
+        return WriteAsync(selection.Items, 1, output, cancellationToken);
+    }
+
+    // Items at depth 0 must be readable, deeper ones are left out if they are not.
+    private async Task<int> WriteAsync(
+        IReadOnlyList<(ResolvedPath Source, string EntryName)> items,
+        int depth,
+        Stream output,
+        CancellationToken cancellationToken)
+    {
         try
         {
             return await FileSystemErrors.RunAsync(async () =>
@@ -101,7 +200,13 @@ public sealed partial class ArchiveDownloadService
                     var archive = await ZipArchive.CreateAsync(stream, ZipArchiveMode.Create, leaveOpen: true, entryNameEncoding: null, cancellationToken).ConfigureAwait(false);
 #pragma warning restore CA2000
                     var budget = new Budget(ItemLimit, NameCharacterLimit);
-                    var skipped = await AddAsync(archive, source, name, 0, budget, cancellationToken).ConfigureAwait(false);
+                    budget.CountItems(items.Count - 1);
+                    var skipped = 0;
+                    foreach (var (source, entryName) in items)
+                    {
+                        skipped += await AddAsync(archive, source, entryName, depth, budget, cancellationToken).ConfigureAwait(false);
+                    }
+
                     await archive.DisposeAsync().ConfigureAwait(false);
                     await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
                     if (skipped > 0)
@@ -200,6 +305,20 @@ public sealed partial class ArchiveDownloadService
             .ToArray();
     }
 
+    // Whether one of the folders above the path is selected too.
+    private static bool IsInside(string path, HashSet<string> selected)
+    {
+        for (var slash = path.LastIndexOf('/'); slash > 0; slash = path.LastIndexOf('/', slash - 1))
+        {
+            if (selected.Contains(path[..slash]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // Archives store local times.
     private static DateTimeOffset ToTimestamp(DateTime modifiedUtc)
     {
@@ -235,7 +354,7 @@ public sealed partial class ArchiveDownloadService
     {
         private int _nameCharacters = nameCharacters;
 
-        // The file or folder that is downloaded counts as well.
+        // The files and folders that are downloaded count as well.
         public int RemainingItems { get; private set; } = items - 1;
 
         public void CountItems(int count)

@@ -90,6 +90,8 @@
     "actions.restore": "Ripristina {name}",
     "actions.deletePermanently": "Elimina definitivamente {name}",
     "action.openLocation": "Apri percorso",
+    "action.downloadItems.one": "Scarica {count} elemento come zip",
+    "action.downloadItems.other": "Scarica {count} elementi come zip",
     "action.moveItems.one": "Sposta {count} elemento",
     "action.moveItems.other": "Sposta {count} elementi",
     "action.copyItems.one": "Copia {count} elemento",

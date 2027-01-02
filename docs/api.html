@@ -195,12 +195,21 @@
     <p>Inline responses are sent with <code>X-Content-Type-Options: nosniff</code> and a sandboxing Content-Security-Policy. SVG, HTML and other scriptable types are never served inline.</p>
 
     <h3><code>POST /FileManager/ArchiveTickets</code></h3>
-    <p>Creates a ticket to download a folder as a zip archive. The request body names the folder:</p>
+    <p>Creates a ticket to download a folder, a file or several of them as a zip archive. The request body names one item in <code>Path</code> (empty or omitted for the root itself):</p>
     <pre><code>{ "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Path": "films/Documentaries" }</code></pre>
+    <p>Or it names several items in <code>Paths</code>:</p>
+    <pre><code>{ "RootId": "3f2c9a1e7b4d4c0a8e5f6a7b8c9d0e1f", "Paths": ["films/Documentaries", "films/Example.mkv"] }</code></pre>
+    <ul>
+      <li><code>Path</code> and <code>Paths</code> cannot be used together (<code>InvalidPath</code>, status 400).</li>
+      <li><code>Paths</code> holds 1 to 1000 paths. An empty list is <code>InvalidPath</code> (400), more than 1000 is <code>TooLarge</code> (413).</li>
+      <li>Each path is checked like <code>Path</code>. The root itself is not allowed, and every item must exist (<code>NotFound</code>, 404).</li>
+      <li>Duplicates, and items inside a folder that is also listed, are dropped.</li>
+      <li>Names inside the archive are relative to the deepest folder that contains all the listed paths. The archive is named after that folder, or after the root. A single path follows the same rule: <code>x/a.txt</code> gives <code>x.zip</code> with <code>a.txt</code>, and the folder <code>x/d</code> gives <code>x.zip</code> with <code>d/…</code>. This differs from <code>Path</code>, which names the archive after the item.</li>
+    </ul>
     <p>Response: <code>Ticket</code> and <code>Expires</code> (UTC time).</p>
 
     <h3><code>GET /FileManager/Archives/{ticket}</code></h3>
-    <p>Returns the folder as a zip archive, built on the fly and streamed without using disk space or compression. No session is needed: the ticket is the credential. Symbolic links, special files and unreadable items are left out. The request runs until the archive is complete.</p>
+    <p>Returns the zip archive, built on the fly and streamed without using disk space or compression. No session is needed: the ticket is the credential. Symbolic links, special files and unreadable items are left out. The request runs until the archive is complete. The paths of a ticket are checked again: with <code>Paths</code>, items that no longer exist are left out, and the request fails with <code>NotFound</code> only when none is left. The limits on the number of files and folders apply to the whole archive.</p>
 
     <h2>Text endpoints</h2>
     <p>All endpoints in this section require an administrator session. They handle UTF-8 text files up to 1 MiB.</p>
@@ -258,7 +267,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 1.0.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 1.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>
