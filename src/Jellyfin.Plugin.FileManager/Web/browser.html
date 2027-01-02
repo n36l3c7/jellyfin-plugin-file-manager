@@ -13,12 +13,15 @@
         #fileManagerPage .fmLocationCell { overflow-wrap: anywhere; }
         #fileManagerPage .fmBreadcrumb { display: flex; flex-wrap: wrap; align-items: center; margin: 1em 0; }
         #fileManagerPage .fmCrumbSeparator { opacity: 0.6; }
-        #fileManagerPage .fmPlainButton { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0.3em 0.4em; border-radius: 0.2em; text-align: left; }
-        #fileManagerPage .fmPlainButton:hover { background: rgba(128, 128, 128, 0.2); }
+        #fileManagerPage .fmPlainButton,
+        body > .fmMenu button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0.3em 0.4em; border-radius: 0.2em; text-align: left; }
+        #fileManagerPage .fmPlainButton:hover,
+        body > .fmMenu button:hover { background: rgba(128, 128, 128, 0.2); }
         #fileManagerPage [aria-current] { font-weight: bold; }
         #fileManagerPage button:focus-visible,
         #fileManagerPage input:focus-visible,
-        #fileManagerPage select:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+        #fileManagerPage select:focus-visible,
+        body > .fmMenu button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
         #fileManagerPage .fmError { border: 1px solid rgba(220, 60, 60, 0.9); background: rgba(220, 60, 60, 0.15); border-radius: 0.3em; padding: 0.8em 1em; margin: 1em 0; white-space: pre-line; overflow-wrap: anywhere; }
         #fileManagerPage .fmUploadPanel { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em 1em; margin: 1em 0; }
         #fileManagerPage .fmUploadText { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
@@ -38,9 +41,28 @@
         #fileManagerPage .fmName { overflow-wrap: anywhere; min-width: 0; padding: 0.3em 0.4em; white-space: pre-wrap; }
         #fileManagerPage .fmLinkIcon { font-size: 1.1em; opacity: 0.7; }
         #fileManagerPage .fmActions { display: flex; justify-content: flex-end; }
-        #fileManagerPage .fmMenuContainer { position: relative; }
-        #fileManagerPage .fmMenu { position: absolute; top: 100%; right: 0; z-index: 10; display: flex; flex-direction: column; min-width: 9em; padding: 0.3em; border: 1px solid rgba(128, 128, 128, 0.5); border-radius: 0.3em; background: var(--jf-palette-background-paper, #202020); box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.5); }
-        #fileManagerPage .fmMenu button { padding: 0.6em 0.8em; }
+        /* The action menu is appended to the body, above the app bar and drawer of jellyfin-web. */
+        body > .fmMenu { position: fixed; top: 0; left: 0; z-index: 1300; display: flex; flex-direction: column; box-sizing: border-box; min-width: 9em; padding: 0.3em; overflow-y: auto; border: 1px solid rgba(128, 128, 128, 0.5); border-radius: 0.3em; background: var(--jf-palette-background-paper, #202020); color: var(--jf-palette-text-primary, #ddd); box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.5); }
+        body > .fmMenu button { flex-shrink: 0; padding: 0.6em 0.8em; }
+        #fileManagerPage .fmGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr)); gap: 0.6em; margin: 0; padding: 0; list-style: none; }
+        #fileManagerPage .fmTile { position: relative; display: flex; min-width: 0; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.3em; }
+        #fileManagerPage .fmTile:hover { background: rgba(128, 128, 128, 0.1); }
+        #fileManagerPage .fmTileMain { display: flex; flex-direction: column; align-items: center; gap: 0.3em; width: 100%; min-width: 0; padding: 0.4em; text-align: center; }
+        #fileManagerPage .fmThumb { position: relative; display: flex; justify-content: center; align-items: center; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 0.3em; }
+        #fileManagerPage .fmThumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+        #fileManagerPage .fmThumbLoaded img { opacity: 1; }
+        #fileManagerPage .fmThumbLoaded .fmTileIcon { visibility: hidden; }
+        #fileManagerPage .fmTileIcon { font-size: 3em; }
+        #fileManagerPage .fmVideoBadge { position: absolute; bottom: 0.2em; left: 0.2em; z-index: 1; border-radius: 50%; background: rgba(0, 0, 0, 0.7); color: #fff; font-size: 1.2em; }
+        #fileManagerPage .fmTileName { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; }
+        #fileManagerPage .fmTileLocation { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8em; opacity: 0.7; }
+        #fileManagerPage .fmTile .fmRowFocus { position: absolute; top: 0; right: 0; margin: 0; background: var(--jf-palette-background-paper, #202020); opacity: 0; }
+        #fileManagerPage .fmTile:hover .fmRowFocus,
+        #fileManagerPage .fmTile:focus-within .fmRowFocus,
+        #fileManagerPage .fmTile .fmRowFocus[aria-expanded="true"] { opacity: 1; }
+        @media (hover: none) {
+            #fileManagerPage .fmTile .fmRowFocus { opacity: 1; }
+        }
         #fileManagerPage .fmDialog { box-sizing: border-box; width: min(28em, calc(100vw - 2em)); max-height: calc(100vh - 2em); padding: 1.2em; border: 1px solid rgba(128, 128, 128, 0.5); border-radius: 0.4em; background: var(--jf-palette-background-paper, #202020); color: var(--jf-palette-text-primary, #ddd); overflow-y: auto; }
         #fileManagerPage .fmDialog::backdrop { background: rgba(0, 0, 0, 0.6); }
         #fileManagerPage .fmDialogTitle { margin: 0 0 0.8em; overflow-wrap: anywhere; }
@@ -114,6 +136,10 @@
                     <span class="material-icons sync" aria-hidden="true"></span>
                     <span>Scan libraries</span>
                 </button>
+                <button is="emby-button" type="button" class="raised fmViewToggle" aria-pressed="false">
+                    <span class="material-icons view_module" aria-hidden="true"></span>
+                    <span class="fmLabel">Grid view</span>
+                </button>
                 <form class="fmSearch" role="search">
                     <label class="fmField">
                         <span>Search in this folder</span>
@@ -161,6 +187,7 @@
                     </thead>
                     <tbody></tbody>
                 </table>
+                <ul class="fmGrid" aria-label="Files and folders" hidden></ul>
                 <p class="fmTrashNote fieldDescription" hidden></p>
                 <table class="fmTable fmTrash" hidden>
                     <thead>
