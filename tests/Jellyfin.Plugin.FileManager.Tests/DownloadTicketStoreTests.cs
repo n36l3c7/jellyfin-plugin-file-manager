@@ -61,6 +61,18 @@ public sealed class DownloadTicketStoreTests
     }
 
     [Fact]
+    public void RedeemArchive_CarriesTheSelectionOneDownloadAtATime()
+    {
+        string[] paths = ["dir/a", "dir/b"];
+        var ticket = _store.IssueArchive("media", paths).Ticket;
+
+        using var lease = _store.RedeemArchive(ticket);
+
+        Assert.Equal(paths, lease.Paths!);
+        Assert.Equal(FileManagerError.TicketInvalid, Assert.Throws<FileManagerException>(() => _store.RedeemArchive(ticket)).Error);
+    }
+
+    [Fact]
     public void RedeemArchive_AllowsOneDownloadAtATime()
     {
         var ticket = _store.IssueArchive("media", "dir").Ticket;

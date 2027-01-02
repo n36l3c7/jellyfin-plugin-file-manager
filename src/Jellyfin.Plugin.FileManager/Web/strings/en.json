@@ -90,6 +90,8 @@
     "actions.restore": "Restore {name}",
     "actions.deletePermanently": "Delete {name} permanently",
     "action.openLocation": "Open location",
+    "action.downloadItems.one": "Download {count} item as zip",
+    "action.downloadItems.other": "Download {count} items as zip",
     "action.moveItems.one": "Move {count} item",
     "action.moveItems.other": "Move {count} items",
     "action.copyItems.one": "Copy {count} item",

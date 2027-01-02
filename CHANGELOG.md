@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-02
+
+### Added
+
+- Download of several selected items as one zip (`Paths` in `POST /FileManager/ArchiveTickets`).
+
 ## [1.0.0] - 2027-01-02
 
 ### Added
@@ -165,7 +171,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Path guard: nothing outside the configured roots is reachable, and symbolic links are followed only when their target stays inside the same root.
 - Administrator-only access.
 
-[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v1.1.0
 [1.0.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v1.0.0
 [0.9.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.9.0
 [0.8.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.8.0

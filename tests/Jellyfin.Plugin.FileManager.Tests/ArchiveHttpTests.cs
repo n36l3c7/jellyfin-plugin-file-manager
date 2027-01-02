@@ -168,6 +168,53 @@ public sealed class ArchiveHttpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Selection_IsStreamedAsOneArchive()
+    {
+        _temp.CreateFile("a/x/1", "hello");
+        _temp.CreateFile("a/x/d/2", "hello");
+
+        using var response = await _client.GetAsync(
+            "Archives/" + await CreateSelectionTicketAsync("x/1", "x/d"), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("x.zip", response.Content.Headers.ContentDisposition?.FileNameStar);
+        using var archive = new ZipArchive(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(["1", "d/", "d/2"], archive.Entries.Select(entry => entry.FullName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Selection_ItemGoneBeforeTheDownload_IsLeftOut()
+    {
+        _temp.CreateFile("a/1");
+        _temp.CreateFile("a/2");
+        var ticket = await CreateSelectionTicketAsync("1", "2");
+        File.Delete(_temp.Combine("a", "1"));
+
+        using (var response = await _client.GetAsync("Archives/" + ticket, TestContext.Current.CancellationToken))
+        {
+            using var archive = new ZipArchive(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
+            Assert.Equal("2", Assert.Single(archive.Entries).FullName);
+        }
+
+        File.Delete(_temp.Combine("a", "2"));
+        Assert.Equal(HttpStatusCode.NotFound, await GetStatusAsync("Archives/" + ticket));
+    }
+
+    [Fact]
+    public async Task ArchiveTickets_RejectBadRequests()
+    {
+        _temp.CreateFile("a/file");
+        string[] file = ["file"];
+        string[] partlyGone = ["file", "gone"];
+
+        await AssertTicketStatusAsync(new { RootId = "a", Path = "file", Paths = file }, HttpStatusCode.BadRequest);
+        await AssertTicketStatusAsync(new { RootId = "a", Path = string.Empty, Paths = file }, HttpStatusCode.BadRequest);
+        await AssertTicketStatusAsync(new { RootId = "a", Paths = Array.Empty<string>() }, HttpStatusCode.BadRequest);
+        await AssertTicketStatusAsync(new { RootId = "a", Paths = Enumerable.Repeat("file", 1001) }, HttpStatusCode.RequestEntityTooLarge);
+        await AssertTicketStatusAsync(new { RootId = "a", Paths = partlyGone }, HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task Tickets_OnlyWorkForTheirKind()
     {
         _temp.CreateFile("a/file", "hello");
@@ -284,10 +331,25 @@ public sealed class ArchiveHttpTests : IAsyncLifetime
         return response.StatusCode;
     }
 
-    private async Task<string> CreateTicketAsync(string? path)
+    private async Task AssertTicketStatusAsync(object request, HttpStatusCode expected)
     {
-        using var response = await _client.PostAsJsonAsync(
-            "ArchiveTickets", new { RootId = "a", Path = path }, TestContext.Current.CancellationToken);
+        using var response = await _client.PostAsJsonAsync("ArchiveTickets", request, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    private Task<string> CreateTicketAsync(string? path)
+    {
+        return RequestTicketAsync(new { RootId = "a", Path = path });
+    }
+
+    private Task<string> CreateSelectionTicketAsync(params string[] paths)
+    {
+        return RequestTicketAsync(new { RootId = "a", Paths = paths });
+    }
+
+    private async Task<string> RequestTicketAsync(object request)
+    {
+        using var response = await _client.PostAsJsonAsync("ArchiveTickets", request, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<DownloadTicket>(TestContext.Current.CancellationToken))!.Ticket;
     }

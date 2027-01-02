@@ -68,8 +68,9 @@
     <h2>Download a file</h2>
     <p>To download a file, the page first requests a single-file download ticket. The ticket is valid for two minutes, so your session token never appears in a URL. The download itself uses the ticket as its credential and supports HTTP byte ranges.</p>
 
-    <h2>Download a folder as zip</h2>
+    <h2>Download as zip</h2>
     <p>Choose <strong>Download as zip</strong> in the row menu of a folder. The archive is built on the fly and streamed to your browser without using disk space or compression, because media files are already compressed. Symbolic links, special files and unreadable items are left out.</p>
+    <p>To download several items as one zip, select them and choose <strong>Download as zip</strong> (see <a href="#select">Select several items</a>).</p>
 
     <h2>Extract a zip file</h2>
     <p>Choose <strong>Extract</strong> in the row menu of a <code>.zip</code> file. The content is extracted into a new folder named after the archive, in a destination you choose. Name conflicts follow the usual rule: choose <strong>Keep both</strong> to use a free name.</p>
@@ -114,14 +115,15 @@
 
     <p>Rename, move and delete act on a symbolic link itself, never on its target. Copying a folder never follows links: links inside it are skipped and reported. A folder that contains symbolic links cannot be moved to another file system; copy it instead.</p>
 
-    <h2>Select several items</h2>
+    <h2 id="select">Select several items</h2>
     <p>Several files and folders can be selected in the folder view and in search results, but not in the trash.</p>
     <ul>
       <li>Use the checkbox of a row or tile, or the checkbox in the table header to select all or none. In the grid view the checkboxes appear when a tile is hovered or focused, once something is selected, and always on touch screens.</li>
       <li><strong>Ctrl/Cmd+click</strong> adds or removes an item, and <strong>Shift+click</strong> selects everything from the last toggled item to the clicked one.</li>
-      <li>The selection bar shows the number of selected items and the size of the selected files, with <strong>Move</strong>, <strong>Copy</strong>, <strong>Delete</strong> and <strong>Clear selection</strong>. The same group actions appear in the details panel and in the actions menu of a selected item.</li>
+      <li>The selection bar shows the number of selected items and the size of the selected files, with <strong>Download as zip</strong> (two or more items), <strong>Move</strong>, <strong>Copy</strong>, <strong>Delete</strong> and <strong>Clear selection</strong>. The same group actions appear in the details panel and in the actions menu of a selected item.</li>
       <li>Items are processed one at a time. When some names already exist in the destination, you are asked once whether to <strong>keep both</strong> or <strong>skip</strong> them. Other failures do not stop the remaining items and are reported at the end.</li>
       <li>Opening another folder, searching or switching to the trash clears the selection.</li>
+      <li><strong>Download as zip</strong> puts the selected items into one archive, named after the deepest folder that contains them all, or after the root. Names inside it are relative to that folder, so items picked from search results keep the folders that tell them apart. Selected folders are included with their contents, and at most 1000 items can be selected for one archive. An item that disappears before the download starts is left out. The selection is kept.</li>
     </ul>
 
     <h2>Drag and drop</h2>
@@ -185,7 +187,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 1.0.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 1.1.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

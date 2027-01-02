@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
@@ -70,6 +71,17 @@ public sealed class DownloadTicketStore
     }
 
     /// <summary>
+    /// Issues a ticket to download several files and folders as one archive.
+    /// </summary>
+    /// <param name="rootId">The root identifier.</param>
+    /// <param name="paths">The paths relative to the root.</param>
+    /// <returns>The new ticket.</returns>
+    public DownloadTicket IssueArchive(string rootId, IReadOnlyList<string> paths)
+    {
+        return Issue(rootId, string.Empty, Kind.Archive, [.. paths]);
+    }
+
+    /// <summary>
     /// Looks up the file a ticket was issued for. Tickets stay usable until they
     /// expire so that ranged and resumed downloads keep working.
     /// </summary>
@@ -93,11 +105,11 @@ public sealed class DownloadTicketStore
     {
         var entry = Find(ticket, archive: true);
         return _activeArchives.TryAdd(ticket, true)
-            ? new ArchiveLease(entry.RootId, entry.RelativePath, () => _activeArchives.TryRemove(ticket, out _))
+            ? new ArchiveLease(entry.RootId, entry.RelativePath, entry.Paths, () => _activeArchives.TryRemove(ticket, out _))
             : throw Invalid();
     }
 
-    private DownloadTicket Issue(string rootId, string relativePath, Kind kind)
+    private DownloadTicket Issue(string rootId, string relativePath, Kind kind, IReadOnlyList<string>? paths = null)
     {
         lock (_issueGate)
         {
@@ -112,7 +124,7 @@ public sealed class DownloadTicketStore
 
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             var expires = now + (kind == Kind.Inline ? InlineLifetime : Lifetime);
-            _tickets[token] = new Entry(rootId, relativePath, kind, expires, ++_issued);
+            _tickets[token] = new Entry(rootId, relativePath, kind, expires, ++_issued, paths);
             return new DownloadTicket(token, expires);
         }
     }
@@ -149,5 +161,5 @@ public sealed class DownloadTicketStore
         Archive,
     }
 
-    private sealed record Entry(string RootId, string RelativePath, Kind Kind, DateTimeOffset Expires, long Number);
+    private sealed record Entry(string RootId, string RelativePath, Kind Kind, DateTimeOffset Expires, long Number, IReadOnlyList<string>? Paths);
 }

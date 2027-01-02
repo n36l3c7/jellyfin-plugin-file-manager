@@ -1071,6 +1071,7 @@ export default function (view) {
     const selectionBar = view.querySelector('.fmSelectionBar');
     const selectionText = view.querySelector('.fmSelectionText');
     const selectionStatus = view.querySelector('.fmSelectionStatus');
+    const selectionZip = view.querySelector('.fmSelectionZip');
     // Dragging would take the long press away from touch screens, which opens the menu there.
     const canDrag = !window.matchMedia('(hover: none)').matches;
     const isMac = navigator.platform.startsWith('Mac');
@@ -1551,11 +1552,11 @@ export default function (view) {
     }
 
     // Asks for a ticket and lets the browser fetch what it grants through a temporary link.
-    async function saveFile({ ticketRoute, fileRoute, rootId, path, name }, button, report) {
+    async function saveFile({ ticketRoute, fileRoute, rootId, path, paths, name }, button, report) {
         report('');
         button.disabled = true;
         try {
-            const { Ticket } = await postJson(ticketRoute, { RootId: rootId, Path: path });
+            const { Ticket } = await postJson(ticketRoute, { RootId: rootId, Path: path, Paths: paths });
             const link = document.createElement('a');
             link.href = ApiClient.getUrl(`${fileRoute}/${encodeURIComponent(Ticket)}`);
             link.download = name;
@@ -1589,6 +1590,28 @@ export default function (view) {
             rootId,
             path: entry.Path,
             name: `${entry.Name}.zip`
+        }, button, showError);
+    }
+
+    // The archive is named like the server names it: after the folder that holds all entries.
+    function downloadSelection(button) {
+        const rootId = listing.RootId;
+        const paths = outermostEntries(selectedEntries()).map((entry) => entry.Path);
+        const common = paths.map(parentPath).reduce((shared, folder) => {
+            let candidate = shared;
+            while (candidate && folder !== candidate && !folder.startsWith(`${candidate}/`)) {
+                candidate = parentPath(candidate);
+            }
+
+            return candidate;
+        });
+        const folderName = baseName(common) || roots.find((root) => root.Id === rootId)?.Name;
+        return saveFile({
+            ticketRoute: 'FileManager/ArchiveTickets',
+            fileRoute: 'FileManager/Archives',
+            rootId,
+            paths,
+            name: `${folderName || t('common.folder')}.zip`
         }, button, showError);
     }
 
@@ -2087,6 +2110,7 @@ export default function (view) {
         selectAll.checked = count > 0 && count === entryList().children.length;
         selectAll.indeterminate = count > 0 && !selectAll.checked;
         selectionBar.hidden = count === 0;
+        selectionZip.hidden = count < 2;
         const size = count > 0 ? filesSize(selectedEntries()) : '';
         selectionText.textContent = size
             ? tn('selection.countSize', count, { size })
@@ -2382,6 +2406,7 @@ export default function (view) {
             [t('common.delete'), () => deleteEntry(entry, rootId, button)]
         ];
         const groupActions = [
+            [tn('action.downloadItems', selection.size), () => downloadSelection(button)],
             [tn('action.moveItems', selection.size), () => transferSelection(true)],
             [tn('action.copyItems', selection.size), () => transferSelection(false)],
             [tn('action.deleteItems', selection.size), deleteSelection]
@@ -2856,6 +2881,7 @@ export default function (view) {
         const size = filesSize(selectedEntries());
         const actions = createElement('div', 'fmDetailsActions');
         actions.append(
+            createDetailsButton('download', t('common.downloadZip'), downloadSelection),
             createDetailsButton('move', t('common.move'), () => transferSelection(true)),
             createDetailsButton('copy', t('common.copy'), () => transferSelection(false)),
             createDetailsButton('delete', t('common.delete'), deleteSelection));
@@ -3690,6 +3716,7 @@ export default function (view) {
             clearSelection();
         }
     });
+    selectionZip.addEventListener('click', () => downloadSelection(selectionZip));
     view.querySelector('.fmSelectionMove').addEventListener('click', () => transferSelection(true));
     view.querySelector('.fmSelectionCopy').addEventListener('click', () => transferSelection(false));
     view.querySelector('.fmSelectionDelete').addEventListener('click', deleteSelection);
