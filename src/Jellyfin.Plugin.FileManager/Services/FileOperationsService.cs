@@ -3,8 +3,6 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.FileManager.Models;
@@ -18,11 +16,6 @@ namespace Jellyfin.Plugin.FileManager.Services;
 public sealed class FileOperationsService
 {
     private const int CopyBufferSize = 128 * 1024;
-
-    /// <summary>
-    /// The longest temporary name accepted by common file systems, in bytes.
-    /// </summary>
-    private const int MaxTemporaryNameBytes = 255;
 
     private readonly IRootProvider _rootProvider;
     private readonly IPluginSettings _settings;
@@ -49,7 +42,7 @@ public sealed class FileOperationsService
     /// <summary>
     /// Gets the operation that picks the temporary name of an entry. Tests replace it to provoke collisions.
     /// </summary>
-    internal Func<string, string> TemporaryNamer { get; init; } = TemporaryName;
+    internal Func<string, string> TemporaryNamer { get; init; } = EntryOperations.TemporaryName;
 
     /// <summary>
     /// Gets a callback invoked after the contents of each file were copied. Tests use it to interfere.
@@ -94,7 +87,7 @@ public sealed class FileOperationsService
         {
             var root = _rootProvider.FindRoot(rootId);
             var source = PathGuard.ResolveEntry(root, path);
-            var parent = ParentOf(source);
+            var parent = source.Parent();
             PathGuard.ValidateName(newName, PathGuard.IsRoot(parent));
             var known = KnownEntry.Of(source);
 
@@ -263,16 +256,6 @@ public sealed class FileOperationsService
         }
     }
 
-    private static ResolvedPath ParentOf(ResolvedPath entry)
-    {
-        var slash = entry.RelativePath.LastIndexOf('/');
-        return entry with
-        {
-            RelativePath = slash < 0 ? string.Empty : entry.RelativePath[..slash],
-            FullPath = Path.GetDirectoryName(entry.FullPath)!,
-        };
-    }
-
     // On a case-insensitive file system the new name "exists" because it is the
     // entry itself. The folder then contains no entry spelled exactly like it.
     private static bool IsCaseChange(ResolvedPath source, ResolvedPath parent, string newName)
@@ -285,26 +268,6 @@ public sealed class FileOperationsService
     private static FileManagerException TooLarge()
     {
         return new FileManagerException(FileManagerError.TooLarge, "The file is larger than the upload limit.");
-    }
-
-    // ".<name>.<random>.part", with the name shortened if needed to fit the file system limit.
-    private static string TemporaryName(string name)
-    {
-        var suffix = "." + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) + ".part";
-        var builder = new StringBuilder(".");
-        var available = MaxTemporaryNameBytes - 1 - suffix.Length;
-        foreach (var rune in name.EnumerateRunes())
-        {
-            available -= rune.Utf8SequenceLength;
-            if (available < 0)
-            {
-                break;
-            }
-
-            builder.Append(rune.ToString());
-        }
-
-        return builder.Append(suffix).ToString();
     }
 
     // Returns the number of bytes received.

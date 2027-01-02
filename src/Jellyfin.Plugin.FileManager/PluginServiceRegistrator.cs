@@ -21,6 +21,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<FileBrowserService>();
         serviceCollection.AddSingleton<TrashService>();
         serviceCollection.AddSingleton<FileOperationsService>();
+        serviceCollection.AddSingleton<TextFileService>();
         serviceCollection.AddSingleton(_ => new DownloadTicketStore(TimeProvider.System));
     }
 }

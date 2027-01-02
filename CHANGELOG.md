@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
+### Added
+
+- Preview of images (jpg, jpeg, png, gif, webp, bmp, avif), video (mp4, m4v, webm, mkv, mov) and audio (mp3, flac, ogg, oga, opus, m4a, wav, aac) in a dialog: click the file name or choose Preview in the row menu. Images have Previous/Next (also Left/Right arrow keys). Whether a video or audio file plays depends on the codecs the browser supports; otherwise the dialog offers to download it.
+- Text editor for small UTF-8 text files (nfo, srt, ass, ssa, vtt, sub, txt, md, log, json, xml, csv, ini, conf, cfg, yml, yaml, m3u, m3u8, cue, lrc): click the name or choose Edit. Limit 1 MiB. Ctrl/Cmd+S saves. Files that use CRLF line endings are saved with CRLF, and a byte order mark is kept. If the file changed on the server after it was opened, the save is refused and the editor offers to reload.
+- API: `POST /FileManager/DownloadTickets` accepts `Inline: true` to get a ticket that serves the file inline with its media type (only for the previewable types above; valid 6 hours instead of 2 minutes).
+- API: `GET /FileManager/Text?rootId=&path=` returns `{Path, Content, Modified, Size}`.
+- API: `PUT /FileManager/Text` with body `{RootId, Path, Content, ExpectedModified}` returns a `FileEntry`. `ExpectedModified` must be the `Modified` value exactly as received.
+- Error codes `Unsupported` (415: the type cannot be previewed, or the file is not UTF-8 text) and `Modified` (409: the file changed after it was opened).
+- `TooLarge` (413) also applies to text files over 1 MiB.
+
+### Security
+
+- Inline responses are limited to a fixed list of image, video and audio types and are sent with `X-Content-Type-Options: nosniff` and a sandboxing Content-Security-Policy. SVG, HTML and other scriptable types are never served inline.
+
 ## [0.2.0] - 2027-01-02
 
 ### Added
@@ -44,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Path guard: nothing outside the configured roots is reachable, and symbolic links are followed only when their target stays inside the same root.
 - Administrator-only access.
 
-[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.3.0
 [0.2.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.2.0
 [0.1.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.1.0

@@ -79,14 +79,8 @@ public sealed class FileBrowserService
     public ResolvedPath ResolveFile(string rootId, string? relativePath)
     {
         var resolved = PathGuard.Resolve(_rootProvider.FindRoot(rootId), relativePath);
-        if (File.Exists(resolved.FullPath))
-        {
-            return resolved;
-        }
-
-        throw Directory.Exists(resolved.FullPath)
-            ? new FileManagerException(FileManagerError.NotAFile, "The path is not a file.")
-            : new FileManagerException(FileManagerError.NotFound, "The file does not exist.");
+        EntryOperations.RequireFile(resolved);
+        return resolved;
     }
 
     /// <summary>

@@ -36,8 +36,8 @@ public sealed class DownloadTicketStoreTests
         var ticket = _store.Issue("media", "dir/file.txt").Ticket;
         _clock.Now += DownloadTicketStore.Lifetime - TimeSpan.FromTicks(1);
 
-        Assert.Equal(("media", "dir/file.txt"), _store.Redeem(ticket));
-        Assert.Equal(("media", "dir/file.txt"), _store.Redeem(ticket));
+        Assert.Equal(("media", "dir/file.txt", false), _store.Redeem(ticket));
+        Assert.Equal(("media", "dir/file.txt", false), _store.Redeem(ticket));
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public sealed class DownloadTicketStoreTests
     }
 
     [Fact]
-    public void Issue_WhenFull_DropsTheTicketExpiringSoonest()
+    public void Issue_WhenFull_DropsTheOldestTicket()
     {
         var first = _store.Issue("media", "first").Ticket;
         _clock.Now += TimeSpan.FromSeconds(1);
@@ -69,13 +69,42 @@ public sealed class DownloadTicketStoreTests
             _store.Issue("media", "filler");
         }
 
-        Assert.Equal(("media", "first"), _store.Redeem(first));
+        Assert.Equal(("media", "first", false), _store.Redeem(first));
 
         var newest = _store.Issue("media", "newest").Ticket;
 
         AssertInvalid(first);
-        Assert.Equal(("media", "second"), _store.Redeem(second));
-        Assert.Equal(("media", "newest"), _store.Redeem(newest));
+        Assert.Equal(("media", "second", false), _store.Redeem(second));
+        Assert.Equal(("media", "newest", false), _store.Redeem(newest));
+    }
+
+    [Fact]
+    public void InlineTickets_KeepTheFlagAndLiveLonger()
+    {
+        var download = _store.Issue("media", "film.mkv").Ticket;
+        var preview = _store.Issue("media", "film.mkv", inline: true);
+        Assert.Equal(_clock.Now + TimeSpan.FromHours(6), preview.Expires);
+
+        _clock.Now += DownloadTicketStore.InlineLifetime - TimeSpan.FromTicks(1);
+        AssertInvalid(download);
+        Assert.Equal(("media", "film.mkv", true), _store.Redeem(preview.Ticket));
+
+        _clock.Now += TimeSpan.FromTicks(1);
+        AssertInvalid(preview.Ticket);
+    }
+
+    [Fact]
+    public void Issue_WhenFullOfPreviews_KeepsNewDownloads()
+    {
+        for (var i = 0; i < DownloadTicketStore.MaxTickets; i++)
+        {
+            _store.Issue("media", "image.png", inline: true);
+        }
+
+        var download = _store.Issue("media", "file").Ticket;
+        _store.Issue("media", "image.png", inline: true);
+
+        Assert.Equal(("media", "file", false), _store.Redeem(download));
     }
 
     private void AssertInvalid(string ticket)

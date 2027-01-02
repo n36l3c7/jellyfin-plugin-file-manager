@@ -24,4 +24,19 @@ public sealed record ResolvedPath(string RootId, string RelativePath, string Ful
             FullPath = Path.Combine(FullPath, name),
         };
     }
+
+    /// <summary>
+    /// Gets the folder containing this entry. Only valid when the entry itself was
+    /// not resolved through a link, which would put it in another folder.
+    /// </summary>
+    /// <returns>The folder path.</returns>
+    internal ResolvedPath Parent()
+    {
+        var slash = RelativePath.LastIndexOf('/');
+        return this with
+        {
+            RelativePath = slash < 0 ? string.Empty : RelativePath[..slash],
+            FullPath = Path.GetDirectoryName(FullPath)!,
+        };
+    }
 }

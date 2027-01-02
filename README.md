@@ -3,7 +3,7 @@
 A Jellyfin plugin that adds a file browser for administrators to the Dashboard.
 
 [![CI](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml)
-![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-blue)
+![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-blue)
 ![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 Documentation site: <https://n36l3c7.github.io/jellyfin-plugin-file-manager/>
@@ -16,6 +16,8 @@ File Manager adds a **File Manager** page to the administrator Dashboard side me
 - sort entries by name, size or modification date (folders always come first),
 - see hidden files,
 - download files,
+- preview images, videos and audio in a dialog,
+- edit small UTF-8 text files and save them with Ctrl/Cmd+S,
 - create folders, rename, move and copy files and folders, including between roots,
 - upload files from the browser, with progress, cancel and an optional size limit,
 - delete items to a per-root trash, then restore them, delete them permanently or empty the trash.
@@ -33,7 +35,7 @@ Only administrators can use the file manager.
 
 ## Installation
 
-Manual installation for version 0.2.0:
+Manual installation for version 0.3.0:
 
 1. Build the plugin:
 
@@ -44,16 +46,16 @@ Manual installation for version 0.2.0:
 2. Copy `publish/Jellyfin.Plugin.FileManager.dll` into the plugin folder of your Jellyfin configuration directory:
 
    ```text
-   <jellyfin config dir>/plugins/FileManager_0.2.0.0/
+   <jellyfin config dir>/plugins/FileManager_0.3.0.0/
    ```
 
-   With Docker, the plugin folder is `/config/plugins/FileManager_0.2.0.0/` inside the container.
+   With Docker, the plugin folder is `/config/plugins/FileManager_0.3.0.0/` inside the container.
 
 3. Restart Jellyfin.
 4. Open **Dashboard → Plugins → File Manager** and add one or more root folders.
 5. Open **Dashboard → File Manager**.
 
-Upgrading from 0.1.0: replace the DLL in the plugin folder with the 0.2.0 build and restart Jellyfin. Root folders are kept in the plugin configuration file.
+Upgrading from 0.2.0 or 0.1.0: replace the DLL in the plugin folder with the 0.3.0 build and restart Jellyfin. Root folders are kept in the plugin configuration file.
 
 ## Quickstart
 
@@ -63,8 +65,8 @@ The commands below build the plugin and install it into a Jellyfin instance runn
 git clone https://github.com/n36l3c7/jellyfin-plugin-file-manager.git
 cd jellyfin-plugin-file-manager
 dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish
-docker exec jellyfin mkdir -p /config/plugins/FileManager_0.2.0.0
-docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.2.0.0/
+docker exec jellyfin mkdir -p /config/plugins/FileManager_0.3.0.0
+docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.3.0.0/
 docker restart jellyfin
 ```
 
@@ -120,6 +122,9 @@ The `Id` value shown above is an example; the settings page generates the real o
 - New names are validated: separators, control characters, trailing dots or spaces, and Windows device names are rejected.
 - The `.trash` folder of a root is hidden from listings and cannot be addressed directly.
 - Downloads use a random, single-file ticket valid for two minutes, so the session token never appears in a URL. The number of live tickets is capped.
+- Preview tickets (`Inline: true`) are valid for six hours and work without a login for anyone who has the link. The link is only handed to the administrator's browser.
+- Inline responses are limited to a fixed list of image, video and audio types and are sent with `X-Content-Type-Options: nosniff` and a sandboxing Content-Security-Policy. SVG, HTML and other scriptable types are never served inline.
+- Saving a text file replaces it with a new file: the owner, group and permission bits are restored when the server is allowed to; otherwise the new file belongs to the Jellyfin user and gets permissions that are never broader than before, which can remove group access. ACLs and hard links are not preserved. Editing through a symbolic link changes the real file, not the link.
 - Access is limited to administrators.
 
 Known limitations: hard links and bind mounts inside a root cannot be told apart from ordinary files, and a symbolic link that cannot be read is refused rather than followed. Rename, move and delete rely on checks made immediately before the operation, so roots should not be writable by untrusted programs. Only regular files can be read: named pipes, sockets and similar special files are refused, and a folder that contains one cannot be copied. A folder that contains symbolic links cannot be moved to another file system, only copied. Folder trees deeper than 256 levels cannot be copied or deleted recursively. On macOS the location of opened files is not verified.
@@ -150,16 +155,17 @@ The plugin exposes a JSON API under `/FileManager`. Property names use PascalCas
 | DELETE | `/FileManager/Trash?rootId=`                  | Empty the trash of a root             |
 | POST   | `/FileManager/DownloadTickets`                | Create a single-file download ticket  |
 | GET    | `/FileManager/Downloads/{ticket}`             | Download a file (supports `Range`)    |
+| GET    | `/FileManager/Text?rootId=&path=`             | Read a text file for the editor       |
+| PUT    | `/FileManager/Text`                           | Save a text file                      |
 
 The full reference, including request bodies and the error table, is on the [documentation site](https://n36l3c7.github.io/jellyfin-plugin-file-manager/api.html).
 
 ## Roadmap
 
-- **0.3.0**: media preview and text editor
 - **0.4.0**: recursive search, zip and unzip, library scan trigger
 - **0.5.0**: installable plugin repository manifest and release automation
 
-Features listed in the roadmap are not available in 0.2.0.
+Features listed in the roadmap are not available in 0.3.0.
 
 ## Development
 

@@ -46,4 +46,10 @@ public enum FileManagerError
 
     /// <summary>The file system reported an error, such as a full disk.</summary>
     IoError,
+
+    /// <summary>The file type or its contents are not supported by the operation.</summary>
+    Unsupported,
+
+    /// <summary>The file was changed by someone else since the client read it.</summary>
+    Modified,
 }

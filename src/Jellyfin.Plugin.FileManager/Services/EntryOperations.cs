@@ -2,6 +2,8 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using Jellyfin.Plugin.FileManager.Security;
 
 namespace Jellyfin.Plugin.FileManager.Services;
@@ -28,6 +30,11 @@ internal static class EntryOperations
     internal const int MaxDepth = 256;
 
     private const int MaxNameAttempts = 10000;
+
+    /// <summary>
+    /// The longest temporary name accepted by common file systems, in bytes.
+    /// </summary>
+    private const int MaxTemporaryNameBytes = 255;
 
     /// <summary>
     /// Reads the attributes of an entry without following it.
@@ -71,6 +78,46 @@ internal static class EntryOperations
                 ? new FileManagerException(FileManagerError.NotADirectory, "The path is not a folder.")
                 : new FileManagerException(FileManagerError.NotFound, "The folder does not exist.");
         }
+    }
+
+    /// <summary>
+    /// Checks that a path is an existing file.
+    /// </summary>
+    /// <param name="path">The path to check.</param>
+    /// <exception cref="FileManagerException">The path is missing or a folder.</exception>
+    internal static void RequireFile(ResolvedPath path)
+    {
+        if (!File.Exists(path.FullPath))
+        {
+            throw Directory.Exists(path.FullPath)
+                ? new FileManagerException(FileManagerError.NotAFile, "The path is not a file.")
+                : new FileManagerException(FileManagerError.NotFound, "The file does not exist.");
+        }
+    }
+
+    /// <summary>
+    /// Picks the name an entry has while it is incomplete: ".NAME.RANDOM.part",
+    /// with the name shortened if needed to fit the file system limit.
+    /// </summary>
+    /// <param name="name">The final name.</param>
+    /// <returns>The temporary name.</returns>
+    internal static string TemporaryName(string name)
+    {
+        var suffix = "." + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) + ".part";
+        var builder = new StringBuilder(".");
+        var available = MaxTemporaryNameBytes - 1 - suffix.Length;
+        foreach (var rune in name.EnumerateRunes())
+        {
+            available -= rune.Utf8SequenceLength;
+            if (available < 0)
+            {
+                break;
+            }
+
+            builder.Append(rune.ToString());
+        }
+
+        return builder.Append(suffix).ToString();
     }
 
     /// <summary>

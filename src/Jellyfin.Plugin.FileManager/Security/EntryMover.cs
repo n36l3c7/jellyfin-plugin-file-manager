@@ -28,6 +28,7 @@ internal static class EntryMover
 {
     private const int CurrentDirectory = -100;
     private const uint NoReplace = 1;
+    private const uint ReplaceExisting = 1;
 
     /// <summary>
     /// Renames an entry without following it and without replacing the target.
@@ -39,7 +40,7 @@ internal static class EntryMover
     {
         if (OperatingSystem.IsWindows())
         {
-            return MoveOnWindows(source, target);
+            return MoveOnWindows(source, target, 0);
         }
 
         if (OperatingSystem.IsLinux() && TryMoveExclusively(source, target) is { } outcome)
@@ -60,12 +61,24 @@ internal static class EntryMover
     /// <returns>The outcome.</returns>
     internal static MoveOutcome ChangeCase(string source, string target)
     {
-        return OperatingSystem.IsWindows() ? MoveOnWindows(source, target) : Rename(source, target);
+        return OperatingSystem.IsWindows() ? MoveOnWindows(source, target, 0) : Rename(source, target);
     }
 
-    private static MoveOutcome MoveOnWindows(string source, string target)
+    /// <summary>
+    /// Atomically replaces a file. A reader sees either the old or the new one.
+    /// If the target is a link, the link itself is replaced.
+    /// </summary>
+    /// <param name="source">The absolute path of the new file.</param>
+    /// <param name="target">The absolute path of the file to replace.</param>
+    /// <returns>The outcome.</returns>
+    internal static MoveOutcome Replace(string source, string target)
     {
-        if (NativeMethods.MoveFileEx(HandlePath.ToExtended(source), HandlePath.ToExtended(target), 0))
+        return OperatingSystem.IsWindows() ? MoveOnWindows(source, target, ReplaceExisting) : Rename(source, target);
+    }
+
+    private static MoveOutcome MoveOnWindows(string source, string target, uint flags)
+    {
+        if (NativeMethods.MoveFileEx(HandlePath.ToExtended(source), HandlePath.ToExtended(target), flags))
         {
             return MoveOutcome.Moved;
         }
