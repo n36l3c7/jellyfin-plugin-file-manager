@@ -34,3 +34,30 @@ jobs:
 
       - name: Test
         run: dotnet test -c Release --no-build
+
+      - name: Package the plugin (dry run)
+        shell: bash
+        env:
+          # Must match the Jellyfin.Controller package version referenced by the plugin project.
+          TARGET_ABI: 12.4.0.0
+        run: |
+          set -euo pipefail
+          version="$(bash build/read_version.sh)"
+          bash build/package.sh "$version" "$RUNNER_TEMP/package"
+          python3 build/update_manifest.py \
+            --template build/manifest-template.json \
+            --version "$version" \
+            --target-abi "$TARGET_ABI" \
+            --zip "$RUNNER_TEMP/package/file-manager_$version.zip" \
+            --source-url "https://example.invalid/file-manager_$version.zip" \
+            --changelog CHANGELOG.md \
+            --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --output "$RUNNER_TEMP/package/manifest.json"
+          python3 -m json.tool "$RUNNER_TEMP/package/manifest.json"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: ${{ runner.temp }}/package/
+          retention-days: 7

@@ -3,7 +3,7 @@
 A Jellyfin plugin that adds a file browser for administrators to the Dashboard.
 
 [![CI](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml)
-![Version 0.4.0](https://img.shields.io/badge/version-0.4.0-blue)
+![Version 0.5.0](https://img.shields.io/badge/version-0.5.0-blue)
 ![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 Documentation site: <https://n36l3c7.github.io/jellyfin-plugin-file-manager/>
@@ -33,32 +33,46 @@ Only administrators can use the file manager.
 
 ## Requirements
 
-- Jellyfin Server 12.4 (target ABI 12.4.0.0)
+- Jellyfin Server 12.4 or newer in the 12.x line (target ABI 12.4.0.0)
 - To build from source: .NET SDK 10
 
 ## Installation
 
-Manual installation for version 0.4.0:
+### From the plugin repository (recommended)
 
-1. Build the plugin:
-
-   ```sh
-   dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish
-   ```
-
-2. Copy `publish/Jellyfin.Plugin.FileManager.dll` into the plugin folder of your Jellyfin configuration directory:
-
-   ```text
-   <jellyfin config dir>/plugins/FileManager_0.4.0.0/
-   ```
-
-   With Docker, the plugin folder is `/config/plugins/FileManager_0.4.0.0/` inside the container.
-
+1. In Jellyfin open **Dashboard → Plugins → Repositories** (in some versions: **Dashboard → Plugins → Manage Repositories**) and add a repository:
+   - Name: `File Manager`
+   - URL: `https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/latest/download/manifest.json`
+2. Open the **Catalog**, find **File Manager** under **Administration**, choose the version and install it.
 3. Restart Jellyfin.
 4. Open **Dashboard → Plugins → File Manager** and add one or more root folders.
 5. Open **Dashboard → File Manager**.
 
-Upgrading from 0.3.0, 0.2.0 or 0.1.0: replace the DLL in the plugin folder with the 0.4.0 build and restart Jellyfin. Root folders are kept in the plugin configuration file. The new settings take their default values.
+**Updates:** new versions appear in the catalog and on the **My Plugins** page. Install them from there, then restart Jellyfin.
+
+Versions before 0.5.0 are not in the repository and can only be built from source.
+
+### Manual installation
+
+Use this method if you do not want to use the plugin repository. Download `file-manager_<version>.zip` from the [GitHub releases page](https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases), then:
+
+1. Extract `Jellyfin.Plugin.FileManager.dll` from the zip and copy it into the plugin folder of your Jellyfin configuration directory. For version 0.5.0 the folder is:
+
+   ```text
+   <jellyfin config dir>/plugins/FileManager_0.5.0.0/
+   ```
+
+   With Docker, the plugin folder is `/config/plugins/FileManager_0.5.0.0/` inside the container.
+
+2. Restart Jellyfin.
+3. Open **Dashboard → Plugins → File Manager** and add one or more root folders.
+4. Open **Dashboard → File Manager**.
+
+Building from source is described in the [Development](#development) section.
+
+### Upgrading
+
+Plugin repository installations are updated from the catalog, as described above. For a manual installation from version 0.4.0 or earlier, copy the 0.5.0 DLL into `plugins/FileManager_0.5.0.0/` and restart Jellyfin. Root folders are kept in the plugin configuration file. The new settings take their default values.
 
 ## Quickstart
 
@@ -68,8 +82,8 @@ The commands below build the plugin and install it into a Jellyfin instance runn
 git clone https://github.com/n36l3c7/jellyfin-plugin-file-manager.git
 cd jellyfin-plugin-file-manager
 dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish
-docker exec jellyfin mkdir -p /config/plugins/FileManager_0.4.0.0
-docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.4.0.0/
+docker exec jellyfin mkdir -p /config/plugins/FileManager_0.5.0.0
+docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.5.0.0/
 docker restart jellyfin
 ```
 
@@ -175,12 +189,6 @@ The plugin exposes a JSON API under `/FileManager`. Property names use PascalCas
 
 The full reference, including request bodies and the error table, is on the [documentation site](https://n36l3c7.github.io/jellyfin-plugin-file-manager/api.html).
 
-## Roadmap
-
-- **0.5.0**: installable plugin repository manifest and release automation
-
-Features listed in the roadmap are not available in 0.4.0.
-
 ## Development
 
 Prerequisites: .NET SDK 10.
@@ -192,6 +200,21 @@ dotnet format --verify-no-changes
 ```
 
 To apply formatting fixes, run `dotnet format` without `--verify-no-changes`.
+
+### Build from source
+
+```sh
+dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish
+```
+
+The plugin DLL is written to `publish/Jellyfin.Plugin.FileManager.dll`.
+
+### Releasing
+
+1. Bump `Version` in `Directory.Build.props`.
+2. Update `CHANGELOG.md`.
+3. Merge the change into `main`.
+4. Push a `vX.Y.Z` tag. The release workflow builds `file-manager_<version>.zip`, updates the repository manifest and publishes the GitHub release.
 
 ## Contributing
 

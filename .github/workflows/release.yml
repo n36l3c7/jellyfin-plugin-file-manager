@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+# Each manifest is built from the previous one, so releases must not overlap.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  # Must match the Jellyfin.Controller package version referenced by the plugin project.
+  TARGET_ABI: 12.4.0.0
+
+jobs:
+  release:
+    name: Build and publish the release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check that the tag matches the project version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(bash build/read_version.sh)"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::Tag '$TAG' does not match the version in Directory.Build.props (expected 'v$version')."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Restore dependencies
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build -c Release --no-restore
+
+      - name: Test
+        run: dotnet test -c Release --no-build
+
+      - name: Package the plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash build/package.sh "$VERSION" "$RUNNER_TEMP/release"
+
+      - name: Fetch the previous manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Any API, network or authentication error stops the job here.
+          releases="$(gh api --paginate "repos/$REPOSITORY/releases" \
+            --jq '.[] | [.tag_name, (.draft or .prerelease), any(.assets[]; .name == "manifest.json"), (.published_at // "")] | @tsv')"
+
+          if awk -F '\t' -v tag="$TAG" '$1 == tag { found = 1 } END { exit !found }' <<< "$releases"; then
+            echo "::error::A release (possibly a draft) for '$TAG' already exists. Delete it before running this job again."
+            exit 1
+          fi
+
+          previous_tag="$(awk -F '\t' '$2 == "false" && $3 == "true" { print $4 "\t" $1 }' <<< "$releases" \
+            | sort | tail -n 1 | cut -f 2)"
+
+          if [[ -z "$previous_tag" ]]; then
+            echo "No earlier release has a manifest.json: starting from the template."
+          else
+            echo "Extending the manifest of release '$previous_tag'."
+            gh release download "$previous_tag" --repo "$REPOSITORY" --pattern manifest.json --dir "$RUNNER_TEMP/previous"
+          fi
+
+      - name: Update the manifest
+        shell: bash
+        env:
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          previous=()
+          if [[ -f "$RUNNER_TEMP/previous/manifest.json" ]]; then
+            previous=(--previous "$RUNNER_TEMP/previous/manifest.json")
+          fi
+
+          python3 build/update_manifest.py \
+            --template build/manifest-template.json \
+            "${previous[@]}" \
+            --version "$VERSION" \
+            --target-abi "$TARGET_ABI" \
+            --zip "$RUNNER_TEMP/release/file-manager_$VERSION.zip" \
+            --source-url "https://github.com/$REPOSITORY/releases/download/$TAG/file-manager_$VERSION.zip" \
+            --changelog CHANGELOG.md \
+            --timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --output "$RUNNER_TEMP/release/manifest.json" \
+            --notes-output "$RUNNER_TEMP/notes.md"
+
+      - name: Create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Marked as latest so that the stable manifest URL always serves the newest manifest.
+          gh release create "$TAG" \
+            --repo "$REPOSITORY" \
+            --verify-tag \
+            --latest \
+            --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP/release/file-manager_$VERSION.zip" \
+            "$RUNNER_TEMP/release/manifest.json"

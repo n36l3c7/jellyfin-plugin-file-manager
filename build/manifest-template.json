@@ -1,0 +1,12 @@
+[
+  {
+    "guid": "a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5",
+    "name": "File Manager",
+    "description": "Web file manager for the admin Dashboard: browse, upload, organise, preview and edit files inside configured folders.",
+    "overview": "Manage the files of your server from the Jellyfin Dashboard.",
+    "owner": "n36l3c7",
+    "category": "Administration",
+    "imageUrl": "",
+    "versions": []
+  }
+]

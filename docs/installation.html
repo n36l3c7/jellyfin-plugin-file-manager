@@ -28,35 +28,55 @@
 
     <h2>Requirements</h2>
     <ul>
-      <li>Jellyfin Server 12.4 (target ABI 12.4.0.0).</li>
-      <li>.NET SDK 10, needed to build the plugin from source.</li>
+      <li>Jellyfin Server 12.4 or newer in the 12.x line (target ABI 12.4.0.0).</li>
+      <li>.NET SDK 10, needed only to build the plugin from source.</li>
     </ul>
 
-    <h2>Build the plugin</h2>
-    <p>Run this command from the root of the repository:</p>
-    <pre><code>dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish</code></pre>
-
-    <h2>Install the plugin</h2>
+    <h2>Install from the plugin repository (recommended)</h2>
     <ol>
-      <li>Copy <code>publish/Jellyfin.Plugin.FileManager.dll</code> into the plugin folder of your Jellyfin configuration directory:
-        <pre><code>&lt;jellyfin config dir&gt;/plugins/FileManager_0.4.0.0/</code></pre>
-        With Docker, use <code>/config/plugins/FileManager_0.4.0.0/</code> inside the container.
+      <li>In Jellyfin open <strong>Dashboard → Plugins → Repositories</strong> (in some versions: <strong>Dashboard → Plugins → Manage Repositories</strong>) and add a repository:
+        <ul>
+          <li>Name: <code>File Manager</code></li>
+          <li>URL: <code>https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/latest/download/manifest.json</code></li>
+        </ul>
+      </li>
+      <li>Open the <strong>Catalog</strong>, find <strong>File Manager</strong> under <strong>Administration</strong>, choose the version and install it.</li>
+      <li>Restart Jellyfin.</li>
+      <li>Open <strong>Dashboard → Plugins → File Manager</strong> and add one or more root folders. See <a href="configuration.html">Configuration</a>.</li>
+      <li>Open <strong>Dashboard → File Manager</strong>.</li>
+    </ol>
+
+    <h2>Updates</h2>
+    <p>New versions appear in the catalog and on the <strong>My Plugins</strong> page. Install them from there and restart Jellyfin afterwards.</p>
+    <p class="note">Versions before 0.5.0 are not in the repository and can only be built from source.</p>
+
+    <h2>Manual installation</h2>
+    <p>Use this method if you do not want to use the plugin repository. Download <code>file-manager_&lt;version&gt;.zip</code> from the <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases">GitHub releases page</a>.</p>
+    <ol>
+      <li>Extract <code>Jellyfin.Plugin.FileManager.dll</code> from the zip and copy it into the plugin folder of your Jellyfin configuration directory. For version 0.5.0 the folder is:
+        <pre><code>&lt;jellyfin config dir&gt;/plugins/FileManager_0.5.0.0/</code></pre>
+        With Docker, use <code>/config/plugins/FileManager_0.5.0.0/</code> inside the container.
       </li>
       <li>Restart Jellyfin.</li>
       <li>Open <strong>Dashboard → Plugins → File Manager</strong> and add one or more root folders. See <a href="configuration.html">Configuration</a>.</li>
       <li>Open <strong>Dashboard → File Manager</strong>.</li>
     </ol>
 
+    <h2>Build from source</h2>
+    <p>Run this command from the root of the repository:</p>
+    <pre><code>dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish</code></pre>
+    <p>The plugin DLL is then in <code>publish/Jellyfin.Plugin.FileManager.dll</code>. Copy it as described in the manual installation.</p>
+
     <h2>Docker notes</h2>
     <p>Paths are paths inside the container. The folder you configure must be mounted into the container, for example with <code>-v /srv/media:/media</code>. A read-only mount (<code>:ro</code>) allows browsing and downloads only. Create, rename, move, copy, upload and delete need a read-write mount.</p>
 
     <h2>Upgrading</h2>
-    <p>From 0.3.0, 0.2.0 or 0.1.0, replace the DLL in the plugin folder with the 0.4.0 build and restart Jellyfin. Your root folders are kept in the plugin configuration file. The new settings take their default values.</p>
+    <p>Plugin repository installations are updated from the catalog. For a manual installation from version 0.4.0 or earlier, copy the 0.5.0 DLL into <code>plugins/FileManager_0.5.0.0/</code> and restart Jellyfin. Your root folders are kept in the plugin configuration file. The new settings take their default values.</p>
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.4.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.5.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>
