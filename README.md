@@ -3,7 +3,7 @@
 A Jellyfin plugin that adds a file browser for administrators to the Dashboard.
 
 [![CI](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/n36l3c7/jellyfin-plugin-file-manager/actions/workflows/ci.yml)
-![Version 0.8.0](https://img.shields.io/badge/version-0.8.0-blue)
+![Version 0.9.0](https://img.shields.io/badge/version-0.9.0-blue)
 ![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 Documentation site: <https://n36l3c7.github.io/jellyfin-plugin-file-manager/>
@@ -17,7 +17,7 @@ File Manager adds a **File Manager** page to the administrator Dashboard side me
 - see the details and permissions of a file or folder in a side panel,
 - see the number of items and the free space of the volume,
 - see hidden files,
-- switch between a list and a grid view, with thumbnails for images, and for videos when an image such as `<name>-thumb.jpg`, `<name>-poster.jpg` or `poster.jpg` is in the same folder (the original image files are loaded, without resizing on the server),
+- switch between a list and a grid view, with thumbnails for images, and for videos when an image such as `<name>-thumb.jpg`, `<name>-poster.jpg` or `poster.jpg` is in the same folder (the server scales the thumbnails),
 - open the actions of a file or folder with a right-click or long-press,
 - select several items and move, copy or delete them together,
 - drag and drop to move or copy items and to upload files, also onto a folder,
@@ -26,7 +26,9 @@ File Manager adds a **File Manager** page to the administrator Dashboard side me
 - preview images, videos and audio in a dialog,
 - edit small UTF-8 text files and save them with Ctrl/Cmd+S,
 - create folders, rename, move and copy files and folders, including between roots,
-- upload files from the browser, with progress, cancel and an optional size limit,
+- upload files and whole folders from the browser, with progress, cancel and an optional size limit,
+- follow and cancel long copy, move and extract operations,
+- use the pages in English or Italian, with a [translation system open to more languages](https://n36l3c7.github.io/jellyfin-plugin-file-manager/translating.html),
 - search for items by name below the current folder,
 - download a folder as a zip archive, and extract `.zip` files into a new folder,
 - scan libraries manually, or automatically after changes,
@@ -63,13 +65,13 @@ Versions before 0.5.0 are not in the repository and can only be built from sourc
 
 Use this method if you do not want to use the plugin repository. Download `file-manager_<version>.zip` from the [GitHub releases page](https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases), then:
 
-1. Extract `Jellyfin.Plugin.FileManager.dll` from the zip and copy it into the plugin folder of your Jellyfin configuration directory. For version 0.8.0 the folder is:
+1. Extract `Jellyfin.Plugin.FileManager.dll` from the zip and copy it into the plugin folder of your Jellyfin configuration directory. For version 0.9.0 the folder is:
 
    ```text
-   <jellyfin config dir>/plugins/FileManager_0.8.0.0/
+   <jellyfin config dir>/plugins/FileManager_0.9.0.0/
    ```
 
-   With Docker, the plugin folder is `/config/plugins/FileManager_0.8.0.0/` inside the container.
+   With Docker, the plugin folder is `/config/plugins/FileManager_0.9.0.0/` inside the container.
 
 2. Restart Jellyfin.
 3. Open **Dashboard → Plugins → File Manager** and add one or more root folders.
@@ -79,7 +81,7 @@ Building from source is described in the [Development](#development) section.
 
 ### Upgrading
 
-Plugin repository installations are updated from the catalog, as described above. For a manual installation from version 0.7.0 or earlier, copy the 0.8.0 DLL into `plugins/FileManager_0.8.0.0/` and restart Jellyfin. Root folders are kept in the plugin configuration file. The new settings take their default values.
+Plugin repository installations are updated from the catalog, as described above. For a manual installation from version 0.8.0 or earlier, copy the 0.9.0 DLL into `plugins/FileManager_0.9.0.0/` and restart Jellyfin. Root folders are kept in the plugin configuration file. The new settings take their default values.
 
 ## Quickstart
 
@@ -89,8 +91,8 @@ The commands below build the plugin and install it into a Jellyfin instance runn
 git clone https://github.com/n36l3c7/jellyfin-plugin-file-manager.git
 cd jellyfin-plugin-file-manager
 dotnet publish src/Jellyfin.Plugin.FileManager -c Release -o publish
-docker exec jellyfin mkdir -p /config/plugins/FileManager_0.8.0.0
-docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.8.0.0/
+docker exec jellyfin mkdir -p /config/plugins/FileManager_0.9.0.0
+docker cp publish/Jellyfin.Plugin.FileManager.dll jellyfin:/config/plugins/FileManager_0.9.0.0/
 docker restart jellyfin
 ```
 
@@ -164,7 +166,7 @@ Known limitations: hard links and bind mounts inside a root cannot be told apart
 
 Copies and uploads are written under a temporary name, `.<name>.<random>.part`, and renamed when complete. If the server stops during a transfer, such files can be left behind; they can be deleted safely.
 
-Large copies and moves across file systems, zip downloads and archive extractions run inside the request and can take a long time. Keep the page open until the operation finishes.
+Large copies and moves across file systems, zip downloads and archive extractions run inside the request and can take a long time. Keep the page open until the operation finishes. The page shows the progress of long copies, moves and extractions, and can cancel them.
 
 ## HTTP API
 
@@ -175,6 +177,7 @@ The plugin exposes a JSON API under `/FileManager`. Property names use PascalCas
 | GET    | `/FileManager/Roots`                          | List configured roots                 |
 | GET    | `/FileManager/Items?rootId=&path=`            | List the entries of a folder          |
 | GET    | `/FileManager/Space?rootId=&path=`            | Free and total space of a folder's volume |
+| GET    | `/FileManager/Thumbnails?rootId=&path=&size=` | Scaled image of a file (size 160, 320 or 640) |
 | POST   | `/FileManager/Folders`                        | Create a folder                       |
 | POST   | `/FileManager/Items/Rename`                   | Rename a file or folder               |
 | POST   | `/FileManager/Items/Move`                     | Move a file or folder                 |
@@ -194,6 +197,8 @@ The plugin exposes a JSON API under `/FileManager`. Property names use PascalCas
 | GET    | `/FileManager/Archives/{ticket}`              | Download a folder as zip (the ticket is the credential) |
 | POST   | `/FileManager/Archives/Extract`               | Extract a `.zip` file into a new folder |
 | POST   | `/FileManager/LibraryScan`                    | Scan all libraries                    |
+| GET    | `/FileManager/Operations/{id}`                | Progress of a long copy, move or extraction |
+| DELETE | `/FileManager/Operations/{id}`                | Cancel a long operation               |
 
 The full reference, including request bodies and the error table, is on the [documentation site](https://n36l3c7.github.io/jellyfin-plugin-file-manager/api.html).
 
@@ -230,6 +235,10 @@ The plugin DLL is written to `publish/Jellyfin.Plugin.FileManager.dll`.
 2. Make your change, and make sure `dotnet build`, `dotnet test` and `dotnet format --verify-no-changes` pass.
 3. Write commit messages in the [Conventional Commits](https://www.conventionalcommits.org/) format, for example `feat: add folder sorting` or `docs: clarify Docker setup`.
 4. Open a pull request against `main` and describe the scope and how to test it.
+
+### Translations
+
+Texts live in `src/Jellyfin.Plugin.FileManager/Web/strings/`, with `en.json` as the reference; missing keys fall back to English. To add a language, copy `en.json` to `<tag>.json`, translate the values, add the tag to `LANGUAGES` in `Web/i18n.js`, register the page `filemanagerstrings-<tag>` in `Plugin.cs`, and run `python3 build/check_strings.py`. See [Translating](https://n36l3c7.github.io/jellyfin-plugin-file-manager/translating.html).
 
 ## License
 

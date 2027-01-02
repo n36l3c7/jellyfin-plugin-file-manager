@@ -1,3 +1,5 @@
+import { describeServerError, loadStrings, localizeDocument, t } from './configurationpage?name=filemanageri18n';
+
 const PLUGIN_ID = 'a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5';
 const ABSOLUTE_PATH = /^(\/|[A-Za-z]:[\\/])/;
 const DIGITS = /^\d+$/;
@@ -27,17 +29,18 @@ async function errorMessage(error) {
     if (error && typeof error.json === 'function') {
         try {
             const problem = await error.json();
-            if (problem.detail || problem.title) {
-                return problem.detail || problem.title;
+            const text = describeServerError(problem.title, problem.detail) || problem.title;
+            if (text) {
+                return text;
             }
         } catch {
             // The body is not problem JSON: fall back to the status code.
         }
 
-        return `The server returned status ${error.status}.`;
+        return t('error.status', { status: error.status });
     }
 
-    return (error && error.message) || 'Unable to reach the server.';
+    return (error && error.message) || t('error.unreachable');
 }
 
 function createTextField(label, value, className) {
@@ -58,7 +61,7 @@ function createRemoveButton() {
     button.setAttribute('is', 'emby-button');
     button.type = 'button';
     button.className = 'raised fmRemove';
-    button.textContent = 'Remove';
+    button.textContent = t('config.remove');
     return button;
 }
 
@@ -73,10 +76,11 @@ export default function (view) {
     const maxUpload = view.querySelector('.fmMaxUpload');
     const maxExtract = view.querySelector('.fmMaxExtract');
     const scanAfterChanges = view.querySelector('.fmScanAfterChanges');
+    // The labels are functions: the strings are not loaded yet.
     const numberFields = [
-        { input: retention, label: 'Trash retention' },
-        { input: maxUpload, label: 'Maximum upload size' },
-        { input: maxExtract, label: 'Maximum extracted size' }
+        { input: retention, label: () => t('config.retentionName') },
+        { input: maxUpload, label: () => t('config.maxUploadName') },
+        { input: maxExtract, label: () => t('config.maxExtractName') }
     ];
     let config = null;
     let rows = [];
@@ -96,8 +100,8 @@ export default function (view) {
     function addRow(root) {
         const element = document.createElement('div');
         element.className = 'fmRoot';
-        const name = createTextField('Name', root.Name, 'fmRootName');
-        const path = createTextField('Server path', root.Path, 'fmRootPath');
+        const name = createTextField(t('common.name'), root.Name, 'fmRootName');
+        const path = createTextField(t('config.serverPath'), root.Path, 'fmRootPath');
         const remove = createRemoveButton();
         const row = { id: root.Id, element, name: name.input, path: path.input };
 
@@ -132,15 +136,15 @@ export default function (view) {
         rows.forEach((row, index) => {
             const name = row.name.value.trim();
             const path = row.path.value.trim();
-            const label = `Folder ${index + 1}`;
+            const number = index + 1;
             let pathError = '';
 
             if (!path) {
-                pathError = `${label}: the path is required.`;
+                pathError = t('config.pathRequired', { number });
             } else if (!ABSOLUTE_PATH.test(path)) {
-                pathError = `${label}: the path must be absolute.`;
+                pathError = t('config.pathAbsolute', { number });
             } else if (seenPaths.has(comparablePath(path))) {
-                pathError = `${label}: this path is already listed.`;
+                pathError = t('config.pathDuplicate', { number });
             }
 
             seenPaths.add(comparablePath(path));
@@ -148,7 +152,7 @@ export default function (view) {
             row.path.setAttribute('aria-invalid', String(Boolean(pathError)));
 
             if (!name) {
-                errors.push(`${label}: the name is required.`);
+                errors.push(t('config.nameRequired', { number }));
             }
 
             if (pathError) {
@@ -160,7 +164,7 @@ export default function (view) {
             const valid = DIGITS.test(value) && Number(value) <= MAX_INTEGER;
             input.setAttribute('aria-invalid', String(!valid));
             if (!valid) {
-                errors.push(`${label}: enter a whole number, 0 or greater.`);
+                errors.push(t('config.wholeNumber', { field: label() }));
             }
         });
         return errors;
@@ -225,5 +229,9 @@ export default function (view) {
         }
     });
 
-    view.addEventListener('viewshow', load);
+    view.addEventListener('viewshow', async () => {
+        await loadStrings();
+        localizeDocument(view);
+        load();
+    });
 }

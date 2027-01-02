@@ -40,6 +40,8 @@ public class FileManagerController : ControllerBase
     private readonly SearchService _search;
     private readonly ArchiveDownloadService _archives;
     private readonly ArchiveExtractionService _extraction;
+    private readonly ThumbnailService _thumbnails;
+    private readonly OperationStore _running;
     private readonly ILibraryScanScheduler _scans;
 
     /// <summary>
@@ -53,6 +55,8 @@ public class FileManagerController : ControllerBase
     /// <param name="search">The search service.</param>
     /// <param name="archives">The service that creates archives.</param>
     /// <param name="extraction">The service that extracts archives.</param>
+    /// <param name="thumbnails">The service that creates thumbnails.</param>
+    /// <param name="running">The operations that can be followed and cancelled.</param>
     /// <param name="scans">The library scans.</param>
     public FileManagerController(
         FileBrowserService browser,
@@ -63,6 +67,8 @@ public class FileManagerController : ControllerBase
         SearchService search,
         ArchiveDownloadService archives,
         ArchiveExtractionService extraction,
+        ThumbnailService thumbnails,
+        OperationStore running,
         ILibraryScanScheduler scans)
     {
         _browser = browser;
@@ -73,6 +79,8 @@ public class FileManagerController : ControllerBase
         _search = search;
         _archives = archives;
         _extraction = extraction;
+        _thumbnails = thumbnails;
+        _running = running;
         _scans = scans;
     }
 
@@ -141,6 +149,69 @@ public class FileManagerController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         return Ok(_search.Search(rootId, path, query, limit, cancellationToken));
+    }
+
+    /// <summary>
+    /// Gets a scaled-down version of an image.
+    /// </summary>
+    /// <param name="rootId">The root identifier.</param>
+    /// <param name="path">The file path relative to the root.</param>
+    /// <param name="size">The largest width and height: 160, 320 or 640.</param>
+    /// <param name="cancellationToken">Signals that the client disconnected.</param>
+    /// <returns>The thumbnail.</returns>
+    [HttpGet("Thumbnails")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status304NotModified)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType(StatusCodes.Status415UnsupportedMediaType)]
+    public async Task<ActionResult> GetThumbnail(
+        [FromQuery, Required] string rootId,
+        [FromQuery, Required] string path,
+        [FromQuery] int size = ThumbnailService.DefaultSize,
+        CancellationToken cancellationToken = default)
+    {
+        var thumbnail = await _thumbnails.GetAsync(rootId, path, size, cancellationToken).ConfigureAwait(false);
+
+        Response.Headers.CacheControl = "private, no-cache";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return new FileContentResult(thumbnail.Content, thumbnail.ContentType)
+        {
+            EntityTag = new EntityTagHeaderValue('"' + thumbnail.Key + '"'),
+        };
+    }
+
+    /// <summary>
+    /// Reports the progress of a copy, a move or an extraction started with an operation identifier.
+    /// </summary>
+    /// <param name="operationId">The identifier.</param>
+    /// <returns>The progress.</returns>
+    [HttpGet("Operations/{operationId}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<OperationStatus> GetOperation([FromRoute, Required] Guid operationId)
+    {
+        return Ok(_running.Get(operationId));
+    }
+
+    /// <summary>
+    /// Requests the cancellation of an operation. The request that runs it then fails
+    /// after removing what was written.
+    /// </summary>
+    /// <param name="operationId">The identifier.</param>
+    /// <returns>No content.</returns>
+    [HttpDelete("Operations/{operationId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult CancelOperation([FromRoute, Required] Guid operationId)
+    {
+        _running.Cancel(operationId);
+        return NoContent();
     }
 
     /// <summary>
@@ -290,6 +361,7 @@ public class FileManagerController : ControllerBase
     /// Extracts a zip archive into a new folder named after it.
     /// </summary>
     /// <param name="request">The archive and the folder in which the new folder is created.</param>
+    /// <param name="operationId">An identifier chosen by the client to follow and cancel the operation. Omit if not needed.</param>
     /// <param name="cancellationToken">Signals that the client disconnected.</param>
     /// <returns>The new folder.</returns>
     [HttpPost("Archives/Extract")]
@@ -302,14 +374,20 @@ public class FileManagerController : ControllerBase
     [ProducesResponseType(StatusCodes.Status415UnsupportedMediaType)]
     public async Task<ActionResult<TransferResult>> ExtractArchive(
         [FromBody, Required] TransferRequest request,
+        [FromQuery] Guid? operationId,
         CancellationToken cancellationToken)
     {
-        return Changed(await _extraction.ExtractAsync(
-            request.RootId,
-            request.Path,
-            request.DestinationRootId,
-            request.DestinationPath,
-            request.KeepBoth,
+        return Changed(await _running.RunAsync(
+            operationId,
+            OperationKind.Extract,
+            (progress, cancellation) => _extraction.ExtractAsync(
+                request.RootId,
+                request.Path,
+                request.DestinationRootId,
+                request.DestinationPath,
+                request.KeepBoth,
+                cancellation,
+                progress),
             cancellationToken).ConfigureAwait(false));
     }
 
@@ -361,6 +439,7 @@ public class FileManagerController : ControllerBase
     /// Moves a file or folder into another folder.
     /// </summary>
     /// <param name="request">The item and its destination.</param>
+    /// <param name="operationId">An identifier chosen by the client to follow and cancel the operation. Omit if not needed.</param>
     /// <param name="cancellationToken">Signals that the client disconnected.</param>
     /// <returns>The moved item.</returns>
     [HttpPost("Items/Move")]
@@ -371,14 +450,20 @@ public class FileManagerController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<TransferResult>> MoveItem(
         [FromBody, Required] TransferRequest request,
+        [FromQuery] Guid? operationId,
         CancellationToken cancellationToken)
     {
-        return Changed(await _operations.MoveAsync(
-            request.RootId,
-            request.Path,
-            request.DestinationRootId,
-            request.DestinationPath,
-            request.KeepBoth,
+        return Changed(await _running.RunAsync(
+            operationId,
+            OperationKind.Move,
+            (progress, cancellation) => _operations.MoveAsync(
+                request.RootId,
+                request.Path,
+                request.DestinationRootId,
+                request.DestinationPath,
+                request.KeepBoth,
+                cancellation,
+                progress),
             cancellationToken).ConfigureAwait(false));
     }
 
@@ -386,6 +471,7 @@ public class FileManagerController : ControllerBase
     /// Copies a file or folder into another folder.
     /// </summary>
     /// <param name="request">The item and its destination.</param>
+    /// <param name="operationId">An identifier chosen by the client to follow and cancel the operation. Omit if not needed.</param>
     /// <param name="cancellationToken">Signals that the client disconnected.</param>
     /// <returns>The copied item.</returns>
     [HttpPost("Items/Copy")]
@@ -396,14 +482,20 @@ public class FileManagerController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<TransferResult>> CopyItem(
         [FromBody, Required] TransferRequest request,
+        [FromQuery] Guid? operationId,
         CancellationToken cancellationToken)
     {
-        return Changed(await _operations.CopyAsync(
-            request.RootId,
-            request.Path,
-            request.DestinationRootId,
-            request.DestinationPath,
-            request.KeepBoth,
+        return Changed(await _running.RunAsync(
+            operationId,
+            OperationKind.Copy,
+            (progress, cancellation) => _operations.CopyAsync(
+                request.RootId,
+                request.Path,
+                request.DestinationRootId,
+                request.DestinationPath,
+                request.KeepBoth,
+                cancellation,
+                progress),
             cancellationToken).ConfigureAwait(false));
     }
 

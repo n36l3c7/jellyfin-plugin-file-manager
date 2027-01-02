@@ -360,6 +360,7 @@ public sealed class TrashServiceTests : IDisposable
         _clock.Now += TimeSpan.FromDays(31);
         var task = new TrashPurgeTask(
             _trash,
+            new ThumbnailCache(FakePaths.Create(_temp.Combine("cache")), NullLogger<ThumbnailCache>.Instance),
             new FakeSettings { TrashRetentionDays = days },
             _clock,
             NullLogger<TrashPurgeTask>.Instance);

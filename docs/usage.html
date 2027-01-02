@@ -17,6 +17,7 @@
           <li><a href="usage.html" aria-current="page">Usage</a></li>
           <li><a href="configuration.html">Configuration</a></li>
           <li><a href="api.html">API</a></li>
+          <li><a href="translating.html">Translating</a></li>
           <li><a href="changelog.html">Changelog</a></li>
         </ul>
       </nav>
@@ -31,10 +32,12 @@
     <h2>The page</h2>
     <ul>
       <li>The location bar holds the root selector, the breadcrumbs and the search field.</li>
-      <li>The toolbar holds <strong>Up</strong>, <strong>Refresh</strong>, <strong>Upload</strong>, <strong>New folder</strong>, <strong>Sort by</strong> with its direction button, <strong>List view</strong>, <strong>Grid view</strong>, <strong>Details</strong>, <strong>Scan libraries</strong> and <strong>Trash</strong>. Buttons that show only an icon name themselves in a tooltip.</li>
+      <li>The toolbar holds <strong>Up</strong>, <strong>Refresh</strong>, <strong>Upload files</strong>, <strong>Upload folder</strong>, <strong>New folder</strong>, <strong>Sort by</strong> with its direction button, <strong>List view</strong>, <strong>Grid view</strong>, <strong>Details</strong>, <strong>Scan libraries</strong> and <strong>Trash</strong>. Buttons that show only an icon name themselves in a tooltip.</li>
       <li>The details panel describes the file or folder that has the focus or was last clicked: kind, size, modification date, permissions (Linux and macOS servers) and, for search results, location. It offers the main actions: open, preview or edit, download, rename and delete. With nothing selected it describes the current folder. Use <strong>Details</strong> to show or hide it; the browser remembers the choice, and it starts open on windows at least 900 pixels wide. On narrow screens it appears below the list. It is not shown in the trash.</li>
       <li>The status bar shows the number of items or search results and the free space of the volume that holds the current folder.</li>
     </ul>
+
+    <p>The page and the settings page follow the display language of your Jellyfin user, or else the language of the browser. English and Italian are available; other languages fall back to English. See <a href="translating.html">Translating</a> to add one.</p>
 
     <h2>Choose a root</h2>
     <p>The page starts at the list of configured roots. Each root is a folder that an administrator added in the plugin settings. Select a root to open it.</p>
@@ -46,7 +49,7 @@
       <li>Sort the list by name, size or modification date. Folders are always listed first.</li>
       <li>Hidden files are shown.</li>
       <li>Use <strong>Grid view</strong> and <strong>List view</strong> in the toolbar to switch between tiles and a table. The browser remembers the choice. The order chosen with <strong>Sort by</strong> or a column header applies to both. Selecting a tile opens a folder, previews or edits a supported file, and downloads any other file.</li>
-      <li>The grid shows thumbnails for images, and for videos when an image such as <code>&lt;name&gt;-thumb.jpg</code>, <code>&lt;name&gt;-poster.jpg</code> or <code>poster.jpg</code> is in the same folder. Thumbnails load the original image files: the server does not resize them. Search results show thumbnails for images only.</li>
+      <li>The grid shows thumbnails for images, and for videos when an image such as <code>&lt;name&gt;-thumb.jpg</code>, <code>&lt;name&gt;-poster.jpg</code> or <code>poster.jpg</code> is in the same folder. The server scales the thumbnails of jpg, jpeg, png, webp and bmp images up to 64 MiB; other files, gif included, keep their icon. Thumbnails wait while a folder on an unreachable network mount does not answer. Search results show thumbnails for images only.</li>
     </ul>
 
     <p>Symbolic links are marked as links in the listing. A link is followed only when its real target is inside the same root. A link whose target is outside the root is listed as a plain entry without size.</p>
@@ -138,8 +141,15 @@
       <li><strong>Shift+F10</strong> or the context menu key: open the actions menu.</li>
     </ul>
 
-    <h2>Upload files</h2>
-    <p>Use the upload button, or drag files from your computer onto the folder list to upload them into the current folder, or onto a folder in it to upload them there. Folders cannot be uploaded, and files cannot be dropped onto search results or the trash. Each upload shows its progress and can be cancelled. If the administrator set a maximum upload size, larger files are refused. Uploads are written under a temporary name and renamed when complete.</p>
+    <h2>Upload files and folders</h2>
+    <p>Use <strong>Upload files</strong> or <strong>Upload folder</strong>, or drag files and folders from your computer onto the folder list to upload them into the current folder, or onto a folder in it to upload them there. Nothing can be dropped onto search results or the trash. The upload shows its progress and can be cancelled. If the administrator set a maximum upload size, larger files are refused. Uploads are written under a temporary name and renamed when complete.</p>
+    <ul>
+      <li>A folder is uploaded with its subfolders. A folder that already exists is merged with the uploaded one.</li>
+      <li>When some file names are already taken, you are asked once whether to <strong>keep both</strong> or <strong>skip</strong> them.</li>
+      <li>At most 5000 files, and 5000 folders, can be uploaded at once.</li>
+      <li>Items that cannot be uploaded, such as those with a name the server refuses, are reported at the end; the rest is uploaded.</li>
+      <li>Empty folders are created when you drag and drop. The <strong>Upload folder</strong> button cannot see them, because the browser only reports files. The button is hidden in browsers that cannot choose folders.</li>
+    </ul>
 
     <h2>Delete and trash</h2>
     <ul>
@@ -157,12 +167,13 @@
 
     <h2>Long operations</h2>
     <p>Large copies and moves across file systems, zip downloads and archive extractions can take a long time. Keep the page open until the operation finishes.</p>
+    <p>When a copy, move or extraction takes more than a moment, a panel shows its progress, with a <strong>Cancel</strong> button. For a group of items it also shows which item is being processed, and <strong>Cancel</strong> stops that item and the remaining ones. Items already processed stay as they are.</p>
 
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.8.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.9.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

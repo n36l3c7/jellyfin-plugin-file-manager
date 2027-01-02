@@ -29,6 +29,7 @@ public sealed class FileManagerExceptionFilterAttributeTests
     [InlineData(FileManagerError.IoError, 409)]
     [InlineData(FileManagerError.Unsupported, 415)]
     [InlineData(FileManagerError.Modified, 409)]
+    [InlineData(FileManagerError.Cancelled, 409)]
     public void OnException_FileManagerError_MapsToProblem(FileManagerError error, int status)
     {
         var context = CreateContext(new FileManagerException(error, "reason"));

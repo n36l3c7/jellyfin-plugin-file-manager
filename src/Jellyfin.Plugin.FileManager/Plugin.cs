@@ -68,5 +68,22 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
             Name = "filemanagerjs",
             EmbeddedResourcePath = prefix + "browser.js",
         };
+        yield return new PluginPageInfo
+        {
+            Name = "filemanageri18n",
+            EmbeddedResourcePath = prefix + "i18n.js",
+        };
+
+        // One page per language in the LANGUAGES list of i18n.js.
+        yield return new PluginPageInfo
+        {
+            Name = "filemanagerstrings-en",
+            EmbeddedResourcePath = prefix + "strings.en.json",
+        };
+        yield return new PluginPageInfo
+        {
+            Name = "filemanagerstrings-it",
+            EmbeddedResourcePath = prefix + "strings.it.json",
+        };
     }
 }

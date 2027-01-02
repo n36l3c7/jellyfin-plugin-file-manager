@@ -17,6 +17,7 @@
           <li><a href="usage.html">Usage</a></li>
           <li><a href="configuration.html">Configuration</a></li>
           <li><a href="api.html" aria-current="page">API</a></li>
+          <li><a href="translating.html">Translating</a></li>
           <li><a href="changelog.html">Changelog</a></li>
         </ul>
       </nav>
@@ -70,6 +71,37 @@
       <li><code>Entries</code>: an array of entries. The location of each item is given by its <code>Path</code>.</li>
       <li><code>Truncated</code>: <code>true</code> when there were more results than the limit, or the search stopped after 15 seconds.</li>
     </ul>
+
+    <h3><code>GET /FileManager/Thumbnails?rootId=&amp;path=&amp;size=</code></h3>
+    <p>Returns a scaled image of a file, for use as a thumbnail. <code>size</code> is 160, 320 or 640. The request needs the usual administrator authorization header, and the response is revalidated on every request (<code>Cache-Control: private, no-cache</code>).</p>
+    <p>The supported files are jpg, jpeg, png, webp, gif and bmp images up to 64 MiB and 40 megapixels. The image encoder of Jellyfin 12.4 cannot decode gif files, so they answer <code>415</code> and keep their icon. Errors:</p>
+    <ul>
+      <li><code>415 Unsupported</code>: the file type is not supported, or the server has no image encoder.</li>
+      <li><code>413 TooLarge</code>: the image is larger than 64 MiB or 40 megapixels.</li>
+      <li><code>409 Modified</code>: the image changed while its thumbnail was being made. Request it again.</li>
+      <li><code>400 InvalidPath</code>: <code>size</code> is not one of the three values.</li>
+      <li><code>404</code> and <code>403</code>: as for other reads, such as <code>NotFound</code> and <code>OutsideRoot</code>.</li>
+    </ul>
+
+    <h2>Long operations</h2>
+    <p><code>POST /FileManager/Items/Copy</code>, <code>POST /FileManager/Items/Move</code> and <code>POST /FileManager/Archives/Extract</code> accept an optional <code>operationId</code> query parameter: a GUID chosen by the client. While the request is pending, its progress can be read and it can be cancelled.</p>
+
+    <h3><code>GET /FileManager/Operations/{id}</code></h3>
+    <p>Returns the progress of an operation. It answers <code>404</code> when the operation has not started yet or ended a while ago. <code>State</code> is <code>Running</code>, <code>Completed</code>, <code>Cancelled</code> or <code>Failed</code>.</p>
+    <pre><code>{
+  "Id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "Kind": "Copy",
+  "State": "Running",
+  "BytesDone": 1048576,
+  "BytesTotal": 4194304,
+  "ItemsDone": 1,
+  "ItemsTotal": 4,
+  "CurrentName": "Example.mkv"
+}</code></pre>
+    <p><code>BytesTotal</code>, <code>ItemsTotal</code> and <code>CurrentName</code> can be null when they are not known.</p>
+
+    <h3><code>DELETE /FileManager/Operations/{id}</code></h3>
+    <p>Asks the operation to stop. The pending copy, move or extract request then fails with <code>409</code> and the title <code>Cancelled</code>. Response: <code>204 No Content</code>, or <code>404</code> when the operation is unknown.</p>
 
     <h2>Change endpoints</h2>
     <p>All endpoints in this section require an administrator session.</p>
@@ -211,18 +243,19 @@
         <tr><td><code>NotADirectory</code></td><td>400</td><td>A folder was expected but the path is a file.</td></tr>
         <tr><td><code>NotAFile</code></td><td>400</td><td>A file was expected but the path is a folder.</td></tr>
         <tr><td><code>AlreadyExists</code></td><td>409</td><td>An item with the target name already exists. Retry with <code>KeepBoth</code> or <code>keepBoth=true</code> to use a free name.</td></tr>
-        <tr><td><code>TooLarge</code></td><td>413</td><td>The upload exceeds the maximum upload size, or the text file is over 1 MiB.</td></tr>
-        <tr><td><code>Unsupported</code></td><td>415</td><td>The type cannot be previewed, or the file is not UTF-8 text.</td></tr>
+        <tr><td><code>TooLarge</code></td><td>413</td><td>The upload exceeds the maximum upload size, the text file is over 1 MiB, the image is too large for a thumbnail, or an archive exceeds its limits.</td></tr>
+        <tr><td><code>Unsupported</code></td><td>415</td><td>The type cannot be previewed or has no thumbnail, the file is not UTF-8 text, or the archive is not supported.</td></tr>
         <tr><td><code>Modified</code></td><td>409</td><td>The file changed after it was opened. Reload it before saving.</td></tr>
         <tr><td><code>TrashUnavailable</code></td><td>409</td><td>The trash of the root cannot be used, for example because the item is on a different file system than its root.</td></tr>
         <tr><td><code>IoError</code></td><td>409</td><td>The file system reported an error during the operation.</td></tr>
+        <tr><td><code>Cancelled</code></td><td>409</td><td>The operation was cancelled on request.</td></tr>
       </tbody>
     </table>
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.8.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 0.9.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

@@ -13,10 +13,8 @@ using Jellyfin.Plugin.FileManager.Services;
 using MediaBrowser.Common.Api;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -36,29 +34,19 @@ public sealed class ArchiveHttpTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddControllers().AddApplicationPart(typeof(FileManagerController).Assembly);
-        builder.Services.AddAuthorization(options =>
-            options.AddPolicy(Policies.RequiresElevation, policy => policy.RequireAssertion(_ => true)));
-        new PluginServiceRegistrator().RegisterServices(builder.Services, null!);
         var roots = new FakeRootProvider();
         roots.Roots.Add(new RootFolder { Id = "a", Name = "Média", Path = _temp.CreateDirectory("a") });
-        builder.Services.AddSingleton<IRootProvider>(roots);
-        builder.Services.AddSingleton<ILibraryScanScheduler>(_scans);
-
-        // Created by the first request, so a test can still set the limit.
-        builder.Services.AddSingleton(_ => new ArchiveDownloadService(roots, NullLogger<ArchiveDownloadService>.Instance)
+        _server = await TestServer.StartAsync(roots, _temp.Combine("cache"), services =>
         {
-            NameCharacterLimit = _nameCharacterLimit,
-        });
+            services.AddSingleton<ILibraryScanScheduler>(_scans);
 
-        _server = builder.Build();
-        _server.UseAuthorization();
-        _server.MapControllers();
-        await _server.StartAsync(TestContext.Current.CancellationToken);
-        _client.BaseAddress = new Uri(_server.Urls.Single() + "/FileManager/");
+            // Created by the first request, so a test can still set the limit.
+            services.AddSingleton(_ => new ArchiveDownloadService(roots, NullLogger<ArchiveDownloadService>.Instance)
+            {
+                NameCharacterLimit = _nameCharacterLimit,
+            });
+        });
+        _client.BaseAddress = TestServer.AddressOf(_server);
     }
 
     public async ValueTask DisposeAsync()

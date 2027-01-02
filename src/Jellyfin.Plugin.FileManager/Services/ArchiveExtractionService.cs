@@ -78,6 +78,7 @@ public sealed class ArchiveExtractionService
     /// <param name="destinationPath">The path of the folder that will contain the new folder, relative to the destination root.</param>
     /// <param name="keepBoth">Whether to pick a free name when the name is taken.</param>
     /// <param name="cancellationToken">Cancels the extraction and removes what was written.</param>
+    /// <param name="progress">Receives the progress, if anyone follows it.</param>
     /// <returns>The new folder.</returns>
     /// <exception cref="FileManagerException">The archive cannot be extracted.</exception>
     public Task<TransferResult> ExtractAsync(
@@ -86,7 +87,8 @@ public sealed class ArchiveExtractionService
         string destinationRootId,
         string? destinationPath,
         bool keepBoth,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        OperationProgress? progress = null)
     {
         return FileSystemErrors.RunAsync(async () =>
         {
@@ -110,7 +112,7 @@ public sealed class ArchiveExtractionService
                 var input = new ArchiveIndexStream(SafeFile.OpenRead(source), MaxIndexBytes);
                 await using (input.ConfigureAwait(false))
                 {
-                    return await ExtractAsync(input, destinationRoot, folder, name, keepBoth, cancellationToken).ConfigureAwait(false);
+                    return await ExtractAsync(input, destinationRoot, folder, name, keepBoth, progress, cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
@@ -126,15 +128,17 @@ public sealed class ArchiveExtractionService
         ResolvedPath folder,
         string name,
         bool keepBoth,
+        OperationProgress? progress,
         CancellationToken cancellationToken)
     {
         var archive = await ZipArchive.CreateAsync(input, ZipArchiveMode.Read, leaveOpen: true, entryNameEncoding: null, cancellationToken).ConfigureAwait(false);
         await using (archive.ConfigureAwait(false))
         {
-            var (items, skipped) = ReadIndex(archive, input.Length);
+            var (items, skipped, declaredSize) = ReadIndex(archive, input.Length);
             input.IndexLoaded();
+            progress?.SetTotals(declaredSize, items.Count);
 
-            var extraction = new Extraction(_settings.MaxExtractSizeBytes, ItemLimit, PathCharacterLimit);
+            var extraction = new Extraction(_settings.MaxExtractSizeBytes, ItemLimit, PathCharacterLimit, progress);
             var stagingPath = folder;
             var finalName = await StagedEntry.WriteAsync(
                 folder,
@@ -151,7 +155,11 @@ public sealed class ArchiveExtractionService
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         await ExtractItemAsync(item, staging, extraction, cancellationToken).ConfigureAwait(false);
+                        progress?.FinishItem();
                     }
+
+                    // The last moment to cancel: nothing is undone once the folder has its name.
+                    cancellationToken.ThrowIfCancellationRequested();
                 }).ConfigureAwait(false);
 
             // The containing folders were created first.
@@ -166,7 +174,7 @@ public sealed class ArchiveExtractionService
     }
 
     // Everything that can be refused without extracting is refused before anything is written.
-    private (List<Item> Items, int Skipped) ReadIndex(ZipArchive archive, long archiveLength)
+    private (List<Item> Items, int Skipped, long DeclaredSize) ReadIndex(ZipArchive archive, long archiveLength)
     {
         if (archive.Entries.Count > ItemLimit)
         {
@@ -206,20 +214,21 @@ public sealed class ArchiveExtractionService
                 throw new FileManagerException(FileManagerError.Unsupported, "Encrypted archives are not supported.");
             }
 
-            if (!isDirectory && limit > 0)
+            if (!isDirectory)
             {
-                if (entry.Length > limit - declaredSize)
+                if (limit > 0 && entry.Length > limit - declaredSize)
                 {
                     throw TooLarge();
                 }
 
-                declaredSize += entry.Length;
+                // Without a limit, a damaged archive can declare more than fits.
+                declaredSize += Math.Min(entry.Length, long.MaxValue - declaredSize);
             }
 
             items.Add(new Item(entry, isDirectory));
         }
 
-        return (items, skipped);
+        return (items, skipped, declaredSize);
     }
 
     private async Task ExtractItemAsync(Item item, StagedEntry staging, Extraction extraction, CancellationToken cancellationToken)
@@ -251,6 +260,7 @@ public sealed class ArchiveExtractionService
 
         target = target.Child(segments[^1]);
         extraction.CountItem(staging.Path, target);
+        extraction.Progress?.StartFile(segments[^1]);
         var output = RefuseDuplicate(() => staging.CreateFile(target));
         await using (output.ConfigureAwait(false))
         {
@@ -282,6 +292,7 @@ public sealed class ArchiveExtractionService
                     extraction.CountBytes(read);
                     checksum = Crc32.Append(checksum, buffer.AsSpan(0, read));
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    extraction.Progress?.AddBytes(read);
                 }
 
                 // The zip reader checks neither.
@@ -384,11 +395,13 @@ public sealed class ArchiveExtractionService
 
     private sealed record Item(ZipArchiveEntry Entry, bool IsDirectory);
 
-    private sealed class Extraction(long maxBytes, int maxItems, int maxPathCharacters)
+    private sealed class Extraction(long maxBytes, int maxItems, int maxPathCharacters, OperationProgress? progress)
     {
         private long _bytes;
         private int _items;
         private long _pathCharacters;
+
+        public OperationProgress? Progress { get; } = progress;
 
         public UnixFileMode FilePermissions { get; } = DefaultPermissions.ForFiles();
 
