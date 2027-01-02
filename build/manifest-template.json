@@ -6,7 +6,7 @@
     "overview": "Manage the files of your server from the Jellyfin Dashboard.",
     "owner": "n36l3c7",
     "category": "Administration",
-    "imageUrl": "",
+    "imageUrl": "https://n36l3c7.github.io/jellyfin-plugin-file-manager/assets/icon.png",
     "versions": []
   }
 ]

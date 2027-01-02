@@ -336,6 +336,8 @@ public sealed class TextFileServiceTests : IDisposable
             return;
         }
 
+        FileSystemFeatures.RequireUnixModes();
+
         const UnixFileMode Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupWrite;
         Write("file", "old");
         File.SetUnixFileMode(InRoot("file"), Mode);

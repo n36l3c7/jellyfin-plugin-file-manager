@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Usage - Jellyfin File Manager</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -34,6 +35,8 @@
       <li>The location bar holds the root selector, the breadcrumbs and the search field.</li>
       <li>The toolbar holds <strong>Up</strong>, <strong>Refresh</strong>, <strong>Upload files</strong>, <strong>Upload folder</strong>, <strong>New folder</strong>, <strong>Sort by</strong> with its direction button, <strong>List view</strong>, <strong>Grid view</strong>, <strong>Details</strong>, <strong>Scan libraries</strong> and <strong>Trash</strong>. Buttons that show only an icon name themselves in a tooltip.</li>
       <li>The details panel describes the file or folder that has the focus or was last clicked: kind, size, modification date, permissions (Linux and macOS servers) and, for search results, location. It offers the main actions: open, preview or edit, download, rename and delete. With nothing selected it describes the current folder. Use <strong>Details</strong> to show or hide it; the browser remembers the choice, and it starts open on windows at least 900 pixels wide. On narrow screens it appears below the list. It is not shown in the trash.</li>
+      <li>In the grid view, <strong>Tile size</strong> in the toolbar chooses small, medium or large tiles, and the browser remembers the choice.</li>
+      <li>An empty folder offers <strong>Upload files</strong> and <strong>New folder</strong>, a search without results offers <strong>Clear search</strong>, and when no folder is configured or available the page offers <strong>Open settings</strong>.</li>
       <li>The status bar shows the number of items or search results and the free space of the volume that holds the current folder.</li>
     </ul>
 
@@ -169,11 +172,20 @@
     <p>Large copies and moves across file systems, zip downloads and archive extractions can take a long time. Keep the page open until the operation finishes.</p>
     <p>When a copy, move or extraction takes more than a moment, a panel shows its progress, with a <strong>Cancel</strong> button. For a group of items it also shows which item is being processed, and <strong>Cancel</strong> stops that item and the remaining ones. Items already processed stay as they are.</p>
 
+    <h2>Network file systems</h2>
+    <p>The plugin is tested on SMB 3.0, NFSv3 and NFSv4.2 mounts. Some behaviour depends on the file system:</p>
+    <ul>
+      <li>On NFS, and on file systems without hard links, a rename or move of a folder cannot be made exclusive: a name created by another program at the same instant can be replaced, and an empty folder with the target name is replaced.</li>
+      <li>On SMB, a folder that holds files in use by another program cannot be renamed, moved or deleted until they are closed.</li>
+      <li>Permissions and owners are those of the mount. Symbolic links need a mount option such as <code>mfsymlinks</code>, and names with backslashes are refused on SMB.</li>
+    </ul>
+    <p>The name <code>.trash</code> is reserved in every folder of a root: such folders are hidden, cannot be opened or created, and are left out of copies and archives.</p>
+
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.9.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 1.0.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

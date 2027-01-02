@@ -4,6 +4,7 @@ const PLUGIN_ID = 'a7c1d6f2-5b3e-4c8a-9e41-2f6d8b0c73a5';
 const STORAGE_KEY = 'fileManager.location';
 const VIEW_MODE_KEY = 'fileManager.viewMode';
 const DETAILS_KEY = 'fileManager.details';
+const TILE_SIZE_KEY = 'fileManager.tileSize';
 // Marks a drag of listed entries, as opposed to one of files from outside the page.
 const DRAG_TYPE = 'application/x-file-manager-entries';
 // How many failed names a group action reports.
@@ -14,8 +15,12 @@ const MENU_MARGIN = 8;
 const SIDECAR_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp'];
 const MAX_THUMBNAIL_REQUESTS = 4;
 const MAX_CACHED_THUMBNAILS = 300;
-const TILE_THUMBNAIL_SIZE = 320;
 const LARGE_THUMBNAIL_SIZE = 640;
+const TILE_THUMBNAIL_SIZES = { small: 160, medium: 320, large: LARGE_THUMBNAIL_SIZE };
+// A request that takes longer than this shows placeholders where nothing is listed.
+const SKELETON_DELAY = 150;
+const SKELETON_ROWS = 8;
+const SKELETON_TILES = 12;
 const MAX_UPLOAD_FILES = 5000;
 // A request that takes longer than this gets a progress panel.
 const OPERATION_PANEL_DELAY = 1500;
@@ -26,7 +31,6 @@ const CANCEL_RETRY_LIMIT = 10000;
 const SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 const SETTINGS_PAGE = 'configurationpage?name=filemanagerconfig';
 const INVALID_NAME_CHARACTERS = /[/\\]/;
-const ARCHIVE_NAME = /\.(zip|7z|rar|tar|gz|tgz|bz2|xz)$/i;
 
 const FILE_KINDS = {
     image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'],
@@ -34,6 +38,23 @@ const FILE_KINDS = {
     audio: ['mp3', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'wav', 'aac'],
     text: ['nfo', 'srt', 'ass', 'ssa', 'vtt', 'sub', 'txt', 'md', 'log', 'json', 'xml', 'csv', 'ini', 'conf', 'cfg',
         'yml', 'yaml', 'm3u', 'm3u8', 'cue', 'lrc']
+};
+
+// What icons and kind labels are chosen by; FILE_KINDS above decides what can be opened.
+const CATEGORIES = {
+    video: { icon: 'movie', extensions: ['mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'ts', 'wmv', 'flv', 'mpg', 'mpeg'] },
+    audio: { icon: 'audiotrack', extensions: ['mp3', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'wav', 'aac', 'wma'] },
+    image: { icon: 'image', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'svg', 'tif', 'tiff'] },
+    subtitles: { icon: 'subtitles', extensions: ['srt', 'ass', 'ssa', 'sub', 'vtt', 'idx', 'sup'] },
+    archive: { icon: 'inventory_2', extensions: ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz'] },
+    text: {
+        icon: 'description',
+        extensions: ['txt', 'nfo', 'log', 'md', 'json', 'xml', 'yml', 'yaml', 'ini', 'conf', 'cfg', 'csv',
+            'm3u', 'm3u8', 'cue', 'lrc']
+    },
+    pdf: { icon: 'picture_as_pdf', extensions: ['pdf'] },
+    folder: { icon: 'folder', extensions: [] },
+    file: { icon: 'insert_drive_file', extensions: [] }
 };
 
 const collator = new Intl.Collator(undefined, { numeric: true });
@@ -82,13 +103,18 @@ function fileKind(entry) {
     return Object.keys(FILE_KINDS).find((kind) => FILE_KINDS[kind].includes(extension)) ?? null;
 }
 
-function kindLabel(entry) {
+function entryCategory(entry) {
     if (entry.IsDirectory) {
-        return t('kind.folder');
+        return 'folder';
     }
 
-    const kind = fileKind(entry) ?? (ARCHIVE_NAME.test(entry.Name) ? 'archive' : 'file');
-    return t(`kind.${kind}`);
+    const dot = entry.Name.lastIndexOf('.');
+    const extension = dot < 0 ? '' : entry.Name.slice(dot + 1).toLowerCase();
+    return Object.keys(CATEGORIES).find((category) => CATEGORIES[category].extensions.includes(extension)) ?? 'file';
+}
+
+function kindLabel(entry) {
+    return t(`kind.${entryCategory(entry)}`);
 }
 
 // The image shown for a video: one named after it, else the artwork of its folder.
@@ -183,6 +209,24 @@ function saveViewMode(mode) {
         localStorage.setItem(VIEW_MODE_KEY, mode);
     } catch {
         // Remembering the view is optional.
+    }
+}
+
+function readTileSize() {
+    try {
+        const saved = localStorage.getItem(TILE_SIZE_KEY);
+        return Object.hasOwn(TILE_THUMBNAIL_SIZES, saved) ? saved : 'medium';
+    } catch {
+        // Storage is unavailable: use the default size.
+        return 'medium';
+    }
+}
+
+function saveTileSize(size) {
+    try {
+        localStorage.setItem(TILE_SIZE_KEY, size);
+    } catch {
+        // Remembering the size is optional.
     }
 }
 
@@ -334,6 +378,13 @@ function createIcon(name, extraClass) {
     }
 
     icon.setAttribute('aria-hidden', 'true');
+    return icon;
+}
+
+function entryIcon(entry, extraClass) {
+    const category = entryCategory(entry);
+    const icon = createIcon(CATEGORIES[category].icon, extraClass);
+    icon.classList.add(`fmIcon${category[0].toUpperCase()}${category.slice(1)}`);
     return icon;
 }
 
@@ -659,7 +710,7 @@ function pickDestination(host, { roots, rootId, startPath, unchangedPath = null,
             list.replaceChildren(...folders.map((folder) => {
                 const item = createElement('li');
                 const button = createPlainButton('', () => show({ rootId: current.rootId, path: folder.Path }));
-                button.append(createIcon('folder'), createElement('span', 'fmName', folder.Name));
+                button.append(entryIcon(folder), createElement('span', 'fmName', folder.Name));
                 item.append(button);
                 return item;
             }));
@@ -993,6 +1044,8 @@ export default function (view) {
     const sortSelect = view.querySelector('.fmSortSelect');
     const sortDirection = view.querySelector('.fmSortDirection');
     const detailsToggle = view.querySelector('.fmDetailsToggle');
+    const tileSizeControl = view.querySelector('.fmTileSize');
+    const tileSizeSelect = view.querySelector('.fmTileSizeSelect');
     const details = view.querySelector('.fmDetails');
     const countText = view.querySelector('.fmCount');
     const spaceText = view.querySelector('.fmSpace');
@@ -1006,8 +1059,8 @@ export default function (view) {
     const uploadCancel = view.querySelector('.fmUploadCancel');
     const dropZone = view.querySelector('.fmDropZone');
     const status = view.querySelector('.fmStatus');
-    const noRoots = view.querySelector('.fmNoRoots');
-    const noRootsMessage = view.querySelector('.fmNoRootsMessage');
+    const skeleton = view.querySelector('.fmSkeleton');
+    const emptyBox = view.querySelector('.fmEmpty');
     const table = view.querySelector('.fmFiles');
     const body = table.querySelector('tbody');
     const sortHeaders = Array.from(table.querySelectorAll('th[data-sort]'));
@@ -1025,6 +1078,14 @@ export default function (view) {
     const sort = { key: 'name', ascending: true };
     let viewMode = readViewMode();
     let detailsShown = readDetailsShown();
+    let tileSize = readTileSize();
+    // Set when there is no folder to show, with the roots saying why.
+    let noRootsShown = false;
+    // What the empty state on the page was built for.
+    let emptyKey = '';
+    let skeletonTimer = null;
+    // What the details panel last described, so only a change is animated.
+    let detailsKey = '';
     // The path of the entry the details panel describes.
     let currentKey = null;
     let spaceRequestId = 0;
@@ -1064,7 +1125,7 @@ export default function (view) {
     let rangeBase = new Set();
     let announcedCount = 0;
     let groupBusy = false;
-    // The entries being dragged from the listing, and the highlighted drop target.
+    // The entries being dragged from the listing, with the id of the drag, and the highlighted drop target.
     let dragState = null;
     let dropElement = null;
     // Set while Ctrl/Cmd+Space has toggled an entry, so releasing Space activates nothing.
@@ -1090,6 +1151,10 @@ export default function (view) {
         viewSwitch.hidden = trashMode;
         sortGroup.hidden = trashMode;
         detailsToggle.hidden = trashMode;
+        tileSizeControl.hidden = trashMode || viewMode !== 'grid';
+        tileSizeSelect.value = tileSize;
+        grid.classList.toggle('fmGridSmall', tileSize === 'small');
+        grid.classList.toggle('fmGridLarge', tileSize === 'large');
         viewList.setAttribute('aria-pressed', String(viewMode !== 'grid'));
         viewGrid.setAttribute('aria-pressed', String(viewMode === 'grid'));
         detailsToggle.setAttribute('aria-pressed', String(detailsShown));
@@ -1099,6 +1164,11 @@ export default function (view) {
         newFolderButton.disabled = !listing;
         uploadButton.disabled = !listing || activeUpload !== null;
         uploadFolderButton.disabled = uploadButton.disabled;
+        const emptyUpload = emptyBox.querySelector('[data-action="upload"]');
+        if (emptyUpload) {
+            emptyUpload.disabled = uploadButton.disabled;
+        }
+
         trashButton.disabled = !target;
         const icon = trashButton.querySelector('.material-icons');
         icon.classList.toggle('delete', !trashMode);
@@ -1115,18 +1185,129 @@ export default function (view) {
     function setLoading(loading) {
         const listingView = viewMode === 'grid' ? grid : table;
         (trashMode ? trashTable : listingView).setAttribute('aria-busy', String(loading));
+        dropZone.setAttribute('aria-busy', String(loading));
         emptyTrashButton.disabled = loading || !trashItems?.length;
-        if (loading) {
-            status.textContent = t('common.loading');
-        } else if (trashMode) {
-            status.textContent = trashItems?.length === 0 ? t('status.trashEmpty') : '';
-        } else if (results) {
-            status.textContent = results.Entries.length === 0 ? t('status.noResults') : '';
-        } else {
-            status.textContent = listing?.Entries.length === 0 ? t('status.folderEmpty') : '';
+        status.textContent = loading ? t('common.loading') : '';
+        if (!loading) {
+            hideSkeleton();
+            renderEmpty();
+        } else if (skeletonTimer === null && skeleton.hidden) {
+            skeletonTimer = setTimeout(showSkeleton, SKELETON_DELAY);
         }
 
         renderCount();
+    }
+
+    function createPlaceholder(className, parts) {
+        const item = createElement('div', className);
+        item.append(...parts.map((part) => createElement('div', `fmSkeletonBlock ${part}`)));
+        return item;
+    }
+
+    // Only where nothing is listed: what is on the page stays until the response arrives.
+    function showSkeleton() {
+        skeletonTimer = null;
+        // Replacing an empty state that holds the focus would lose it.
+        if (!table.hidden || !grid.hidden || !trashTable.hidden || emptyBox.contains(document.activeElement)) {
+            return;
+        }
+
+        const tiles = !trashMode && viewMode === 'grid';
+        skeleton.classList.toggle('fmSkeletonGrid', tiles);
+        skeleton.classList.toggle('fmGridSmall', tiles && tileSize === 'small');
+        skeleton.classList.toggle('fmGridLarge', tiles && tileSize === 'large');
+        skeleton.replaceChildren(...Array.from({ length: tiles ? SKELETON_TILES : SKELETON_ROWS }, () => (tiles
+            ? createPlaceholder('fmSkeletonTile', ['fmSkeletonThumb', 'fmSkeletonText'])
+            : createPlaceholder('fmSkeletonRow', ['fmSkeletonIcon', 'fmSkeletonText']))));
+        skeleton.hidden = false;
+        clearEmpty();
+        // The skeleton says it to the eyes; the text stays for screen readers.
+        status.classList.add('fmHidden');
+    }
+
+    function stopSkeletonTimer() {
+        clearTimeout(skeletonTimer);
+        skeletonTimer = null;
+    }
+
+    function hideSkeleton() {
+        stopSkeletonTimer();
+        skeleton.hidden = true;
+        skeleton.replaceChildren();
+        status.classList.remove('fmHidden');
+    }
+
+    function emptyState() {
+        if (noRootsShown) {
+            return roots.length === 0 ? 'noRoots' : 'unavailable';
+        }
+
+        if (trashMode) {
+            return trashItems?.length === 0 ? 'trash' : null;
+        }
+
+        if (results) {
+            return results.Entries.length === 0 ? 'search' : null;
+        }
+
+        return listing?.Entries.length === 0 ? 'folder' : null;
+    }
+
+    function createEmptyButton(action, text, onClick, primary) {
+        const button = createRaisedButton(text, primary);
+        button.dataset.action = action;
+        button.addEventListener('click', onClick);
+        return button;
+    }
+
+    function createEmptyContent(state) {
+        const settingsButton = () => createEmptyButton(
+            'settings', t('roots.openSettings'), () => Dashboard.navigate(SETTINGS_PAGE), true);
+        const [icon, title, hint, buttons] = {
+            folder: () => {
+                const upload = createEmptyButton('upload', t('toolbar.uploadFiles'), () => fileInput.click(), true);
+                upload.disabled = uploadButton.disabled;
+                const newFolder = createEmptyButton('newFolder', t('toolbar.newFolder'), createFolder);
+                return ['folder_open', t('status.folderEmpty'), t('empty.folderHint'), [upload, newFolder]];
+            },
+            search: () => ['search_off', t('status.noResults'), t('empty.searchHint'),
+                [createEmptyButton('clear', t('search.clear'), closeSearch)]],
+            trash: () => ['delete_outline', t('status.trashEmpty'), t('empty.trashHint'), []],
+            noRoots: () => ['settings', t('roots.none'), t('empty.rootsHint'), [settingsButton()]],
+            unavailable: () => ['cloud_off', t('roots.noneAvailable'), t('empty.unavailableHint'), [settingsButton()]]
+        }[state]();
+        const nodes = [
+            createIcon(icon, 'fmEmptyIcon'),
+            createElement('p', 'fmEmptyTitle', title),
+            createElement('p', 'fmEmptyHint', hint)
+        ];
+        if (buttons.length > 0) {
+            const actions = createElement('div', 'fmEmptyActions');
+            actions.append(...buttons);
+            nodes.push(actions);
+        }
+
+        return nodes;
+    }
+
+    function clearEmpty() {
+        emptyKey = '';
+        emptyBox.replaceChildren();
+    }
+
+    // Keeps the block while it still applies, so its buttons do not lose the focus.
+    function renderEmpty() {
+        const state = emptyState();
+        if (!state) {
+            clearEmpty();
+            return;
+        }
+
+        const key = `${state} ${getLocale()}`;
+        if (key !== emptyKey) {
+            emptyKey = key;
+            emptyBox.replaceChildren(...createEmptyContent(state));
+        }
     }
 
     function renderCount() {
@@ -2291,7 +2472,7 @@ export default function (view) {
 
     function createNameContent(entry) {
         const container = createElement('div', 'fmNameCell');
-        container.append(createIcon(entry.IsDirectory ? 'folder' : 'insert_drive_file'));
+        container.append(entryIcon(entry));
 
         let name;
         if (entry.IsDirectory) {
@@ -2476,7 +2657,7 @@ export default function (view) {
     // files is null where the other files of the folder are unknown, as in search results.
     function createThumbnail(entry, rootId, files, size) {
         const box = createElement('span', 'fmThumb');
-        box.append(createIcon(entry.IsDirectory ? 'folder' : 'insert_drive_file', 'fmTileIcon'));
+        box.append(entryIcon(entry, 'fmTileIcon'));
         const kind = fileKind(entry);
         let source = kind === 'image' ? entry : null;
         if (kind === 'video') {
@@ -2509,7 +2690,8 @@ export default function (view) {
         });
         main.classList.add('fmTileMain');
         main.title = entry.Name;
-        const size = window.devicePixelRatio >= 2 ? LARGE_THUMBNAIL_SIZE : TILE_THUMBNAIL_SIZE;
+        const density = window.devicePixelRatio >= 2 ? 2 : 1;
+        const size = Math.min(TILE_THUMBNAIL_SIZES[tileSize] * density, LARGE_THUMBNAIL_SIZE);
         main.append(createThumbnail(entry, rootId, files, size), createElement('span', 'fmTileName', entry.Name));
         if (results) {
             main.append(createElement('span', 'fmTileLocation', parentPath(entry.Path) || '/'));
@@ -2531,7 +2713,7 @@ export default function (view) {
 
         const name = createElement('div', 'fmNameCell');
         name.append(
-            createIcon(item.IsDirectory ? 'folder' : 'insert_drive_file'),
+            entryIcon(item),
             createElement('span', 'fmName', item.Name));
 
         const restoreButton = createIconButton('restore_from_trash', t('common.restore'), t('actions.restore', { name: item.Name }));
@@ -2553,6 +2735,8 @@ export default function (view) {
 
     function renderRows() {
         closeMenu?.();
+        // The dragged entries belong to the listing that is being replaced.
+        endDrag();
         table.classList.toggle('fmSearching', results !== null);
         locationHeader.hidden = !results;
         stopThumbnails();
@@ -2659,7 +2843,7 @@ export default function (view) {
         const root = roots.find((candidate) => candidate.Id === listing.RootId);
         const name = listing.Path ? listing.Path.split('/').pop() : root?.Name ?? t('common.folder');
         const box = createElement('span', 'fmThumb');
-        box.append(createIcon('folder', 'fmTileIcon'));
+        box.append(entryIcon({ Name: name, IsDirectory: true }, 'fmTileIcon'));
         return [
             box,
             createElement('h3', 'fmDetailsName', name),
@@ -2689,11 +2873,17 @@ export default function (view) {
         details.querySelectorAll('.fmThumb').forEach((box) => thumbnailObserver?.unobserve(box));
         details.hidden = !detailsShown || trashMode || !listing;
         if (details.hidden) {
+            detailsKey = '';
             details.replaceChildren();
             return;
         }
 
         const entry = shownEntries().find((candidate) => candidate.Path === currentKey);
+        const described = JSON.stringify(selection.size >= 2
+            ? ['selection']
+            : [listing.RootId, entry?.Path ?? null, listing.Path]);
+        details.classList.toggle('fmFresh', described !== detailsKey);
+        detailsKey = described;
         if (selection.size >= 2) {
             details.replaceChildren(...createSelectionDetails());
         } else {
@@ -2912,6 +3102,8 @@ export default function (view) {
             renderRows();
             renderCount();
         }
+
+        renderEmpty();
     }
 
     function closeSearch() {
@@ -2992,6 +3184,7 @@ export default function (view) {
         clearTrash();
         updateToolbar();
         renderDetails();
+        renderEmpty();
     }
 
     function renderRootOptions() {
@@ -3005,6 +3198,7 @@ export default function (view) {
 
     function clearListing() {
         listing = null;
+        endDrag();
         leaveSearch();
         closeMenu?.();
         breadcrumb.replaceChildren();
@@ -3018,6 +3212,7 @@ export default function (view) {
         spaceRequestId++;
         spaceKey = null;
         showSpace('');
+        renderEmpty();
     }
 
     function isAvailable(rootId) {
@@ -3028,9 +3223,8 @@ export default function (view) {
         clearListing();
         target = null;
         setTrashMode(false);
+        noRootsShown = true;
         setLoading(false);
-        noRootsMessage.textContent = roots.length === 0 ? t('roots.none') : t('roots.noneAvailable');
-        noRoots.hidden = false;
     }
 
     async function fetchInitialListing() {
@@ -3050,8 +3244,8 @@ export default function (view) {
     // Reloads the roots and returns to the last visited folder, or to the open trash.
     async function reload() {
         searchRequest = null;
+        noRootsShown = false;
         const id = beginRequest();
-        noRoots.hidden = true;
         try {
             const result = await getJson('FileManager/Roots');
             if (id !== requestId) {
@@ -3224,8 +3418,8 @@ export default function (view) {
         const entries = selection.has(key)
             ? selectedEntries()
             : shownEntries().filter((entry) => entry.Path === key);
-        dragState = { rootId: listing.RootId, entries: outermostEntries(entries) };
-        event.dataTransfer.setData(DRAG_TYPE, String(entries.length));
+        dragState = { id: createId(), rootId: listing.RootId, entries: outermostEntries(entries) };
+        event.dataTransfer.setData(DRAG_TYPE, dragState.id);
         // Both, or the browser would refuse a drop that copies.
         event.dataTransfer.effectAllowed = 'copyMove';
     }
@@ -3279,6 +3473,19 @@ export default function (view) {
         }
 
         return folderUnder(node) ?? { element: dropZone, path: listing.Path };
+    }
+
+    // The drag that was dropped, only if this page started it and its entries are still listed.
+    // Another tab drags with the same type, so the type alone does not tell.
+    function takeDrag(dataTransfer) {
+        const dragged = dragState;
+        dragState = null;
+        if (!dragged || dataTransfer.getData(DRAG_TYPE) !== dragged.id || dragged.rootId !== listing.RootId) {
+            return null;
+        }
+
+        const shown = new Set(shownEntries());
+        return dragged.entries.every((entry) => shown.has(entry)) ? dragged : null;
     }
 
     // internal tells dragged entries apart from files; null means the drag is neither.
@@ -3382,9 +3589,10 @@ export default function (view) {
         }
 
         if (drag.internal) {
-            const dragged = dragState;
-            dragState = null;
-            dropEntries(dragged, drag.target.path, copiesOnDrop(event));
+            const dragged = takeDrag(event.dataTransfer);
+            if (dragged) {
+                dropEntries(dragged, drag.target.path, copiesOnDrop(event));
+            }
         } else {
             dropFiles(event.dataTransfer, drag.target.path);
         }
@@ -3437,6 +3645,14 @@ export default function (view) {
     };
     viewList.addEventListener('click', () => setViewMode('list'));
     viewGrid.addEventListener('click', () => setViewMode('grid'));
+    tileSizeSelect.addEventListener('change', () => {
+        tileSize = tileSizeSelect.value;
+        saveTileSize(tileSize);
+        updateToolbar();
+        if (listing) {
+            renderRows();
+        }
+    });
     detailsToggle.addEventListener('click', () => {
         detailsShown = !detailsShown;
         saveDetailsShown(detailsShown);
@@ -3511,7 +3727,6 @@ export default function (view) {
         }
     });
     emptyTrashButton.addEventListener('click', emptyTrash);
-    view.querySelector('.fmSettings').addEventListener('click', () => Dashboard.navigate(SETTINGS_PAGE));
 
     view.addEventListener('dragenter', dragOver);
     view.addEventListener('dragover', dragOver);
@@ -3540,11 +3755,13 @@ export default function (view) {
     view.addEventListener('viewbeforehide', () => {
         closeMenu?.();
         endDrag();
+        stopSkeletonTimer();
         releaseThumbnails();
         operations.forEach((operation) => operation.pause());
         view.querySelectorAll('dialog').forEach((dialog) => dialog.close());
     });
     view.addEventListener('viewdestroy', () => {
+        stopSkeletonTimer();
         releaseThumbnails();
         operations.forEach((operation) => operation.pause());
     });

@@ -79,12 +79,12 @@ internal static class FileAccessRights
     [SupportedOSPlatform("linux")]
     private static bool RestoreOwnership(SafeFileHandle original, SafeFileHandle replacement)
     {
-        if (ReadOwner(original) is not { } wanted)
+        if (FileStatus.ReadOwner(original) is not { } wanted)
         {
             return false;
         }
 
-        if (ReadOwner(replacement) != wanted
+        if (FileStatus.ReadOwner(replacement) != wanted
             && NativeMethods.ChangeOwner(replacement, wanted.User, wanted.Group) != 0)
         {
             // Only privileged processes give files away, but members of a group may assign it.
@@ -92,35 +92,7 @@ internal static class FileAccessRights
         }
 
         // Some network file systems accept the change without applying it.
-        return ReadOwner(replacement)?.Group == wanted.Group;
-    }
-
-    // The layout of this structure is part of the kernel interface and the same
-    // on every architecture, unlike the one of the older stat calls.
-    [SupportedOSPlatform("linux")]
-    private static (uint User, uint Group)? ReadOwner(SafeFileHandle file)
-    {
-        const int EmptyPath = 0x1000;
-        const uint UserAndGroup = 0x8 | 0x10;
-        const int StructureSize = 256;
-        const int UserOffset = 20;
-        const int GroupOffset = 24;
-
-        var result = new byte[StructureSize];
-        try
-        {
-            if (NativeMethods.StatX(file, string.Empty, EmptyPath, UserAndGroup, result) != 0
-                || (BitConverter.ToUInt32(result, 0) & UserAndGroup) != UserAndGroup)
-            {
-                return null;
-            }
-        }
-        catch (EntryPointNotFoundException)
-        {
-            return null;
-        }
-
-        return (BitConverter.ToUInt32(result, UserOffset), BitConverter.ToUInt32(result, GroupOffset));
+        return FileStatus.ReadOwner(replacement)?.Group == wanted.Group;
     }
 
     // Anything but a clear "no" counts as a list.

@@ -93,7 +93,16 @@ public sealed class OperationHttpTests : IAsyncLifetime
         Assert.Equal(FileSize, completed.GetProperty("bytesDone").GetInt64());
         Assert.Equal(1, completed.GetProperty("itemsDone").GetInt32());
         Assert.Equal(JsonValueKind.Null, completed.GetProperty("currentName").ValueKind);
-        Assert.Equal(kind == "Move", !File.Exists(_temp.Combine("a", source)));
+        if (kind == "Move")
+        {
+            // Network shares list a deleted file until every program has closed it.
+            var gone = SpinWait.SpinUntil(() => !File.Exists(_temp.Combine("a", source)), TimeSpan.FromSeconds(10));
+            Assert.True(gone);
+        }
+        else
+        {
+            Assert.True(File.Exists(_temp.Combine("a", source)));
+        }
     }
 
     [Theory]

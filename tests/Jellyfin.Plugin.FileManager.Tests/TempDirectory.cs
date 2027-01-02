@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 
 namespace Jellyfin.Plugin.FileManager.Tests;
 
@@ -33,6 +34,19 @@ internal sealed class TempDirectory : IDisposable
 
     public void Dispose()
     {
-        Directory.Delete(Path, recursive: true);
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(Path, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 20 && OperatingSystem.IsLinux())
+            {
+                // On network file systems, a deleted file goes away only when nobody has it
+                // open. Programs started by other tests share open files for a moment.
+                Thread.Sleep(100);
+            }
+        }
     }
 }

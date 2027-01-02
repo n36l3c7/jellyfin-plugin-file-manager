@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Configuration - Jellyfin File Manager</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -29,6 +30,7 @@
 
     <h2>Root folders</h2>
     <p>Roots are configured in <strong>Dashboard → Plugins → File Manager</strong>. Each root is a folder that the page can browse, download from and change. Nothing outside the configured roots is reachable.</p>
+    <p class="note">Do not add folders that contain the Jellyfin configuration, data or cache folders, or the whole file system: the file manager could then change the server's own files. Avoid roots inside other roots.</p>
 
     <table>
       <thead>
@@ -126,7 +128,7 @@
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>Jellyfin File Manager 0.9.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
+      <p>Jellyfin File Manager 1.0.0. Licensed under GPL-3.0-only. <a href="https://github.com/n36l3c7/jellyfin-plugin-file-manager">Source on GitHub</a>.</p>
     </div>
   </footer>
 </body>

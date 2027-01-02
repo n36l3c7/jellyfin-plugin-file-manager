@@ -20,8 +20,10 @@
         #fileManagerPage .fmTool:hover { background: rgba(128, 128, 128, 0.2); }
         #fileManagerPage .fmTool[aria-pressed="true"] { background: rgba(128, 128, 128, 0.35); }
         #fileManagerPage .fmTool:disabled { opacity: 0.4; cursor: default; }
-        #fileManagerPage .fmSortLabel { display: flex; align-items: center; gap: 0.5em; margin: 0; }
-        #fileManagerPage .fmSortSelect { font: inherit; color: inherit; background: var(--jf-palette-background-default, #101010); border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 0.2em; padding: 0.35em; }
+        #fileManagerPage .fmSortLabel,
+        #fileManagerPage .fmTileSize { display: flex; align-items: center; gap: 0.5em; margin: 0; }
+        #fileManagerPage .fmSortSelect,
+        #fileManagerPage .fmTileSizeSelect { font: inherit; color: inherit; background: var(--jf-palette-background-default, #101010); border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 0.2em; padding: 0.35em; }
         #fileManagerPage .fmSearchHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1em; }
         #fileManagerPage .fmSearchTitle { min-width: 0; overflow-wrap: anywhere; }
         #fileManagerPage .fmSearchNote { flex: 1 1 100%; margin: 0 0 0.5em; }
@@ -66,6 +68,8 @@
         body > .fmMenu { position: fixed; top: 0; left: 0; z-index: 1300; display: flex; flex-direction: column; box-sizing: border-box; min-width: 9em; padding: 0.3em; overflow-y: auto; border: 1px solid rgba(128, 128, 128, 0.5); border-radius: 0.3em; background: var(--jf-palette-background-paper, #202020); color: var(--jf-palette-text-primary, #ddd); box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.5); }
         body > .fmMenu button { flex-shrink: 0; padding: 0.6em 0.8em; }
         #fileManagerPage .fmGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr)); gap: 0.6em; margin: 0; padding: 0; list-style: none; }
+        #fileManagerPage .fmGridSmall { grid-template-columns: repeat(auto-fill, minmax(6.5em, 1fr)); }
+        #fileManagerPage .fmGridLarge { grid-template-columns: repeat(auto-fill, minmax(12em, 1fr)); }
         #fileManagerPage .fmTile { position: relative; display: flex; min-width: 0; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.3em; }
         #fileManagerPage .fmTile:hover { background: rgba(128, 128, 128, 0.1); }
         #fileManagerPage .fmTile[aria-current] { border-color: var(--jf-palette-primary-main, #00a4dc); background: rgba(128, 128, 128, 0.22); }
@@ -134,6 +138,45 @@
         #fileManagerPage .fmDetailsActions { display: flex; flex-wrap: wrap; gap: 0.5em; }
         #fileManagerPage .fmDetailsActions button { margin: 0; }
         #fileManagerPage .fmStatusBar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25em 1em; margin-top: 0.5em; padding: 0.5em 0; border-top: 1px solid rgba(128, 128, 128, 0.3); font-size: 0.9em; opacity: 0.8; }
+        /* Mid tones, readable on light and dark themes. */
+        #fileManagerPage .fmIconFolder { color: var(--jf-palette-primary-main, #00a4dc); }
+        #fileManagerPage .fmIconVideo { color: #8e6fd6; }
+        #fileManagerPage .fmIconAudio { color: #c2568f; }
+        #fileManagerPage .fmIconImage { color: #2e9960; }
+        #fileManagerPage .fmIconSubtitles { color: #1c8f9e; }
+        #fileManagerPage .fmIconArchive { color: #b07a1e; }
+        #fileManagerPage .fmIconText { color: #6d84a0; }
+        #fileManagerPage .fmIconPdf { color: #d9534f; }
+        #fileManagerPage .fmEmpty:not(:empty) { display: flex; flex-direction: column; align-items: center; gap: 0.5em; padding: 3em 1em; text-align: center; }
+        #fileManagerPage .fmEmptyIcon { font-size: 4em; opacity: 0.45; }
+        #fileManagerPage .fmEmptyTitle { margin: 0; font-size: 1.2em; font-weight: bold; }
+        #fileManagerPage .fmEmptyHint { margin: 0; max-width: 32em; opacity: 0.7; }
+        #fileManagerPage .fmEmptyActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5em; margin-top: 0.5em; }
+        #fileManagerPage .fmEmptyActions button { margin: 0; }
+        #fileManagerPage .fmEmptyActions button:disabled { opacity: 0.45; cursor: default; }
+        #fileManagerPage .fmSkeletonGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr)); gap: 0.6em; }
+        #fileManagerPage .fmSkeletonGrid.fmGridSmall { grid-template-columns: repeat(auto-fill, minmax(6.5em, 1fr)); }
+        #fileManagerPage .fmSkeletonGrid.fmGridLarge { grid-template-columns: repeat(auto-fill, minmax(12em, 1fr)); }
+        #fileManagerPage .fmSkeletonRow { display: flex; align-items: center; gap: 0.8em; padding: 0.8em 0.5em; border-bottom: 1px solid rgba(128, 128, 128, 0.3); }
+        #fileManagerPage .fmSkeletonTile { display: flex; flex-direction: column; align-items: center; gap: 0.5em; padding: 0.4em; border: 1px solid rgba(128, 128, 128, 0.3); border-radius: 0.3em; }
+        #fileManagerPage .fmSkeletonBlock { border-radius: 0.2em; background-color: rgba(128, 128, 128, 0.2); }
+        #fileManagerPage .fmSkeletonIcon { width: 1.5em; height: 1.5em; }
+        #fileManagerPage .fmSkeletonText { width: 40%; height: 1em; }
+        #fileManagerPage .fmSkeletonRow:nth-child(3n + 2) .fmSkeletonText { width: 55%; }
+        #fileManagerPage .fmSkeletonRow:nth-child(3n) .fmSkeletonText { width: 30%; }
+        #fileManagerPage .fmSkeletonThumb { width: 100%; aspect-ratio: 4 / 3; }
+        #fileManagerPage .fmSkeletonTile .fmSkeletonText { width: 70%; }
+        @keyframes fmFadeIn { from { opacity: 0; transform: translateY(0.3em); } }
+        @keyframes fmShimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+        /* Nothing moves when reduced motion is requested. */
+        @media (prefers-reduced-motion: no-preference) {
+            body > .fmMenu,
+            #fileManagerPage .fmSelectionBar,
+            #fileManagerPage .fmFresh > *,
+            #fileManagerPage .fmDialog[open] { animation: fmFadeIn 150ms ease-out; }
+            #fileManagerPage .fmThumb img { transition: opacity 150ms; }
+            #fileManagerPage .fmSkeletonBlock { background-image: linear-gradient(90deg, transparent 30%, rgba(128, 128, 128, 0.25) 50%, transparent 70%); background-size: 200% 100%; animation: fmShimmer 1.4s linear infinite; }
+        }
         @media (max-width: 699px) {
             #fileManagerPage .fmMain { flex-direction: column; align-items: stretch; }
             #fileManagerPage .fmDropZone,
@@ -211,6 +254,14 @@
                         <span class="material-icons arrow_upward" aria-hidden="true"></span>
                     </button>
                 </div>
+                <label class="fmTileSize" hidden>
+                    <span data-i18n="toolbar.tileSize">Tile size</span>
+                    <select class="fmTileSizeSelect">
+                        <option value="small" data-i18n="tileSize.small">Small</option>
+                        <option value="medium" data-i18n="tileSize.medium" selected>Medium</option>
+                        <option value="large" data-i18n="tileSize.large">Large</option>
+                    </select>
+                </label>
                 <div class="fmToolGroup fmViewSwitch" role="group" aria-label="View" data-i18n-aria-label="toolbar.view">
                     <button is="paper-icon-button-light" type="button" class="paper-icon-button-light fmTool fmViewList" title="List view" aria-label="List view" data-i18n-title="toolbar.listView" data-i18n-aria-label="toolbar.listView" aria-pressed="true">
                         <span class="material-icons view_list" aria-hidden="true"></span>
@@ -239,12 +290,6 @@
                 </button>
             </div>
             <div class="fmOperations"></div>
-            <div class="fmNoRoots" hidden>
-                <p class="fmNoRootsMessage"></p>
-                <button is="emby-button" type="button" class="raised button-submit fmSettings">
-                    <span data-i18n="roots.openSettings">Open settings</span>
-                </button>
-            </div>
             <div class="fmSearchHeader" hidden>
                 <h3 class="fmSearchTitle"></h3>
                 <button is="emby-button" type="button" class="raised fmSearchClear">
@@ -271,6 +316,7 @@
             <div class="fmMain">
                 <div class="fmDropZone">
                     <p class="fmStatus" role="status"></p>
+                    <div class="fmSkeleton" aria-hidden="true" hidden></div>
                     <table class="fmTable fmFiles" hidden>
                         <thead>
                             <tr>
@@ -298,6 +344,7 @@
                         </thead>
                         <tbody></tbody>
                     </table>
+                    <div class="fmEmpty" role="status"></div>
                 </div>
                 <aside class="fmDetails" aria-label="Details" data-i18n-aria-label="toolbar.details" hidden></aside>
             </div>

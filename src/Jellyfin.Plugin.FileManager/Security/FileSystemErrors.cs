@@ -26,6 +26,10 @@ internal static class FileSystemErrors
             FileManagerError.InvalidName, "The name or path is too long.", exception),
         IOException => new FileManagerException(
             FileManagerError.IoError, "The file system reported an error. The disk may be full or the item in use.", exception),
+
+        // Metadata the runtime library cannot express, such as a time in the far future.
+        ArgumentOutOfRangeException => new FileManagerException(
+            FileManagerError.IoError, "The file system reported a value that is not supported.", exception),
         _ => null,
     };
 
@@ -42,6 +46,22 @@ internal static class FileSystemErrors
             2 or 20 => new FileNotFoundException(message),
             1 or 13 => new UnauthorizedAccessException(message),
             36 when OperatingSystem.IsLinux() => new PathTooLongException(message),
+            _ => new IOException(message),
+        };
+    }
+
+    /// <summary>
+    /// Creates the exception the runtime library would throw for a Windows error number.
+    /// </summary>
+    /// <param name="error">The error number.</param>
+    /// <returns>The exception.</returns>
+    internal static Exception FromWindowsError(int error)
+    {
+        var message = Marshal.GetPInvokeErrorMessage(error);
+        return error switch
+        {
+            2 or 3 => new FileNotFoundException(message),
+            5 => new UnauthorizedAccessException(message),
             _ => new IOException(message),
         };
     }

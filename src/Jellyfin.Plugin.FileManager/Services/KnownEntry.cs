@@ -25,6 +25,6 @@ internal sealed record KnownEntry(bool IsDirectory, bool IsLink, long? Size, Dat
         var isLink = attributes.HasFlag(FileAttributes.ReparsePoint);
         var isDirectory = EntryOperations.IsRealDirectory(attributes);
         var info = new FileInfo(entry.FullPath);
-        return new KnownEntry(isDirectory, isLink, isDirectory || isLink ? null : info.Length, info.LastWriteTimeUtc);
+        return new KnownEntry(isDirectory, isLink, isDirectory || isLink ? null : info.Length, FileTimes.ModifiedOf(info));
     }
 }

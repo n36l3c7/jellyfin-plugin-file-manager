@@ -117,7 +117,6 @@ public sealed class SearchService
 
             try
             {
-                var isRoot = PathGuard.IsRoot(folder);
                 PathGuard.VerifyUnchanged(folder);
                 foreach (var info in new DirectoryInfo(folder.FullPath).EnumerateFileSystemInfos("*", EntryOperations.EnumerateEverything))
                 {
@@ -127,7 +126,7 @@ public sealed class SearchService
                         return (entries, true);
                     }
 
-                    if (isRoot && PathGuard.IsInTrash(folder.Child(info.Name)))
+                    if (PathGuard.IsTrashName(info.Name))
                     {
                         continue;
                     }

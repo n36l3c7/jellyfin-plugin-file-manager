@@ -466,7 +466,7 @@ public sealed class FileOperationsServiceTests : IDisposable
     [InlineData("file", "other", FileManagerError.NotADirectory)]
     [InlineData("", "", FileManagerError.InvalidPath)]
     [InlineData("file", ".trash", FileManagerError.InvalidPath)]
-    [InlineData("dir/.trash", "", FileManagerError.InvalidName)]
+    [InlineData("dir/.trash", "", FileManagerError.InvalidPath)]
     public async Task Transfer_Rejected(string path, string destination, FileManagerError expected)
     {
         _temp.CreateFile("a/file");
@@ -510,6 +510,8 @@ public sealed class FileOperationsServiceTests : IDisposable
             return;
         }
 
+        FileSystemFeatures.RequireUnixModes();
+
         const UnixFileMode FileMode = UnixFileMode.UserRead | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
         const UnixFileMode FolderMode = FileMode | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
         const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -541,6 +543,8 @@ public sealed class FileOperationsServiceTests : IDisposable
             Assert.Skip("Unix only.");
             return;
         }
+
+        FileSystemFeatures.RequireUnixModes();
 
         UnixFileMode? during = null;
         using var content = new CallbackStream(
@@ -590,6 +594,31 @@ public sealed class FileOperationsServiceTests : IDisposable
 
         Assert.False(Path.Exists(InA(path)));
         Assert.Empty(_trash.List("a"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EmptiedFolder_ThatIsNotEmptyYet_IsTriedAgain(bool goesAway)
+    {
+        // Stands for a deleted file that a network share still lists.
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only.");
+        var leftover = _temp.CreateFile("a/dir/leftover");
+        var folder = PathGuard.ResolveEntry(_provider.Roots[0], "dir");
+
+        var delete = Task.Run(() => EntryOperations.DeleteSingle(folder, FileAttributes.Directory), Token);
+        await Task.Delay(300, Token);
+        if (goesAway)
+        {
+            File.Delete(leftover);
+            await delete;
+        }
+        else
+        {
+            await Assert.ThrowsAsync<IOException>(() => delete);
+        }
+
+        Assert.Equal(!goesAway, Directory.Exists(InA("dir")));
     }
 
     [Fact]
@@ -719,10 +748,9 @@ public sealed class FileOperationsServiceTests : IDisposable
         _temp.CreateDirectory("a", "dir");
         _temp.CreateDirectory("outside");
         Links.Directory(_temp.Combine("probe"), _temp.Combine("outside"));
+        FileSystemFeatures.RequireMovingFoldersInUse();
         using var content = new CallbackStream(() =>
         {
-            // Windows refuses to move a folder with open files.
-            Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix only.");
             Directory.Move(InA("dir"), InA("away"));
             Links.Directory(InA("dir"), _temp.Combine("outside"));
         });

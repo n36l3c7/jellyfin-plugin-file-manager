@@ -40,7 +40,7 @@ public sealed class FileAccessRightsTests : IDisposable
     [Fact]
     public void Save_RestoresForeignOwnerAndGroup()
     {
-        Assert.SkipUnless(OperatingSystem.IsLinux() && Environment.IsPrivilegedProcess, "Needs root on Linux.");
+        FileSystemFeatures.RequireUnixOwners();
         var file = _temp.CreateFile("file", "old");
         Run("chown", "1234:2345", file);
         Run("chmod", "664", file);
@@ -54,6 +54,7 @@ public sealed class FileAccessRightsTests : IDisposable
     public void Save_OwnFile_KeepsItsMode()
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only.");
+        FileSystemFeatures.RequireUnixModes();
         var file = _temp.CreateFile("file", "old");
         Run("chmod", "664", file);
 

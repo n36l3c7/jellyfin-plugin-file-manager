@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-02
+
+### Added
+
+- A warning in the settings about roots that contain the server's own folders or overlap.
+- Icons by file type, with a colour for each kind.
+- Empty folders, empty searches and the empty trash show a hint and the next actions.
+- Loading placeholders, and short transitions that respect the reduced motion setting.
+- Three tile sizes in grid view.
+- An icon for the plugin in the Jellyfin catalog.
+
+### Changed
+
+- The HTTP API and the configuration format are now stable: breaking changes need a new major version.
+
+### Fixed
+
+- A move of a folder to another volume could delete the originals although the copy was incomplete, when the destination or its temporary `.part` folder was deleted or renamed during the move. Originals are now removed only when their copy exists, and a staged result is checked before it is published.
+- Saving text files and extracting archives failed on SMB shares; moving and renaming failed on NFS. The plugin is now tested on SMB 3.0, NFSv3 and NFSv4.2 mounts.
+- A file with a modification time outside the supported range made its folder unusable. Such times are shown as 1970-01-01.
+- A failed read of a folder, such as a stale network handle, is reported as an error message instead of a server error.
+
+### Security
+
+- The name `.trash` is reserved at any depth, so a root inside another root no longer exposes its trash.
+- Device files and other special files are refused instead of being read as regular files.
+- Drags started in another tab are ignored.
+- The release workflow builds with a read-only token and publishes in a separate job.
+
 ## [0.9.0] - 2027-01-02
 
 ### Added
@@ -136,7 +165,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Path guard: nothing outside the configured roots is reachable, and symbolic links are followed only when their target stays inside the same root.
 - Administrator-only access.
 
-[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v1.0.0
 [0.9.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.9.0
 [0.8.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.8.0
 [0.7.0]: https://github.com/n36l3c7/jellyfin-plugin-file-manager/releases/tag/v0.7.0

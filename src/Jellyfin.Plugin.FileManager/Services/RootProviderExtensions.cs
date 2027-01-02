@@ -16,12 +16,15 @@ internal static class RootProviderExtensions
     /// <param name="provider">The source of configured roots.</param>
     /// <param name="rootId">The root identifier.</param>
     /// <returns>The root.</returns>
-    /// <exception cref="FileManagerException">No root has the identifier.</exception>
+    /// <exception cref="FileManagerException">No root has the identifier, or it is in the trash of another one.</exception>
     internal static RootFolder FindRoot(this IRootProvider provider, string rootId)
     {
-        return provider.GetRoots()
+        var roots = provider.GetRoots();
+        var root = roots
             .FirstOrDefault(candidate => !string.IsNullOrWhiteSpace(candidate.Id)
                 && string.Equals(candidate.Id, rootId, StringComparison.Ordinal))
             ?? throw new FileManagerException(FileManagerError.RootNotFound, "The root is not configured.");
+        PathGuard.RequireOutsideTrash(root, roots);
+        return root;
     }
 }

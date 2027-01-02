@@ -117,7 +117,7 @@ public sealed partial class ThumbnailCache
             using var file = SafeFile.OpenRead(path);
             var content = new byte[file.Length];
             file.ReadExactly(content);
-            EntryOperations.BestEffort(() => MarkUsed(file, path));
+            EntryOperations.BestEffort(() => FileTimes.SetModified(file, path, DateTime.UtcNow));
 
             // A crash can leave an empty file behind.
             return content.Length > 0 ? content : null;
@@ -183,19 +183,6 @@ public sealed partial class ThumbnailCache
         }
     }
 
-    private static void MarkUsed(FileStream file, ResolvedPath path)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            // A file opened for reading does not allow this.
-            File.SetLastWriteTimeUtc(path.FullPath, DateTime.UtcNow);
-        }
-        else
-        {
-            File.SetLastWriteTimeUtc(file.SafeFileHandle, DateTime.UtcNow);
-        }
-    }
-
     [GeneratedRegex(@"^[0-9a-f]{64}\.(webp|jpg)\z", RegexOptions.CultureInvariant)]
     private static partial Regex ThumbnailName();
 
@@ -211,7 +198,7 @@ public sealed partial class ThumbnailCache
         }
 
         var oldest = DateTime.UtcNow - WorkFileLifetime;
-        foreach (var file in folder.EnumerateFiles().Where(file => WorkFileName().IsMatch(file.Name) && file.LastWriteTimeUtc < oldest))
+        foreach (var file in folder.EnumerateFiles().Where(file => WorkFileName().IsMatch(file.Name) && FileTimes.ModifiedOf(file) < oldest))
         {
             EntryOperations.BestEffort(file.Delete);
         }
@@ -232,7 +219,7 @@ public sealed partial class ThumbnailCache
         {
             // Some room is left, so that not every new file reads the whole folder again.
             var target = MaxBytes / 10 * 9;
-            foreach (var file in files.OrderBy(file => file.LastWriteTimeUtc).TakeWhile(_ => total > target))
+            foreach (var file in files.OrderBy(FileTimes.ModifiedOf).TakeWhile(_ => total > target))
             {
                 EntryOperations.BestEffort(() =>
                 {

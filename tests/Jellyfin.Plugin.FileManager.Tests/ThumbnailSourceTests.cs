@@ -65,6 +65,7 @@ public sealed class ThumbnailSourceTests : IDisposable
     [Fact]
     public async Task FolderReplacedByLinkWhileEncoding_HasNoEffect()
     {
+        Links.Require();
         _encoder.Encoding = (_, _) =>
         {
             RedirectFolder();

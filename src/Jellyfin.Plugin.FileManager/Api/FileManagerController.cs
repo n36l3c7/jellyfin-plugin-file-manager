@@ -268,10 +268,17 @@ public class FileManagerController : ControllerBase
         if (previewType is not null)
         {
             // Checked on every request, because the file can change after the ticket was issued.
-            if (PreviewTypes.IsPlaylist(content.SafeFileHandle))
+            try
+            {
+                if (FileSystemErrors.Run(() => PreviewTypes.IsPlaylist(content.SafeFileHandle)))
+                {
+                    throw PreviewUnsupported();
+                }
+            }
+            catch (FileManagerException)
             {
                 content.Dispose();
-                throw PreviewUnsupported();
+                throw;
             }
 
             // Even a file that is not what its name says cannot run anything.
@@ -285,7 +292,7 @@ public class FileManagerController : ControllerBase
         {
             // A download name would turn the response into an attachment.
             FileDownloadName = previewType is null ? downloadName : string.Empty,
-            LastModified = System.IO.File.GetLastWriteTimeUtc(content.SafeFileHandle),
+            LastModified = FileTimes.ModifiedOf(content.SafeFileHandle),
             EnableRangeProcessing = true,
         };
     }
